@@ -51,7 +51,7 @@ function Invoke-TestProcess([string] $script, [string[]] $arguments) {
             if ($timer.Elapsed.TotalSeconds -gt 30) { $process.Kill($true); throw 'Test child timed out' }
             Start-Sleep -Milliseconds 20
         }
-        return @{ code = $process.ExitCode; output = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult() }
+        return @{ code = $process.ExitCode; seconds = [Math]::Round($timer.Elapsed.TotalSeconds, 1); output = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult() }
     } finally {
         $process.Dispose()
         foreach ($context in $held) { $context.Response.Abort() }
@@ -123,9 +123,11 @@ try {
     @{ findings = $expected.findings } | ConvertTo-Json -Depth 20 | Set-Content $verdictPath
     $result = Invoke-TestProcess $emitter $argsForEmit
     if ($result.code -eq 0 -or $result.output -notmatch 'Observatory findings emit failed: no complete Observatory response within 5s') { throw "A stalled findings post must fail within its 5s budget: $($result.output)" }
+    if ($result.seconds -gt 15) { throw "A stalled findings post must give up near its 5s budget, but took $($result.seconds)s" }
     $telemetryArgs = @('-RunId', $expected.runId, '-Reviewer', 'openai', '-Role', 'reviewer', '-Model', 'gpt-6-astra', '-IssuesRaised', '1', '-IssuesAccepted', '0')
     $result = Invoke-TestProcess (Join-Path $PSScriptRoot '../emit-review-telemetry.ps1') $telemetryArgs
     if ($result.code -eq 0 -or $result.output -notmatch 'Observatory emit failed \[openai/reviewer\]: no complete Observatory response within 5s') { throw "A stalled run post must fail within its 5s budget: $($result.output)" }
+    if ($result.seconds -gt 15) { throw "A stalled run post must give up near its 5s budget, but took $($result.seconds)s" }
     $script:stallBody = $false
     Write-Host 'PASS: contract body, auth, unset environment, absent findings, all enums, aggregate order, legacy verdict and stalled-body budget'
 } finally {

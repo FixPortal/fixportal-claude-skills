@@ -860,7 +860,9 @@ jobs:
             "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    return 1`n  fi`n}`ncheck `"`$1`" `"`$2`"`n",
             "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    exit 1`n  fi`n}`ncheck `"`$@`"`n",
             # `-o` takes the next word as an option name, so these set no positional parameters.
-            "#!/usr/bin/env bash`nset -o errexit -o pipefail`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n")) {
+            "#!/usr/bin/env bash`nset -o errexit -o pipefail`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
+            # A trailing comment is not an argument.
+            "#!/usr/bin/env bash`nset -euo pipefail # fail fast`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n")) {
         [IO.File]::WriteAllText($releaseScript, $strong)
         $null = Invoke-ContractPasses "A fail-closed ancestry script was refused (B4 review): $($strong -replace "`n", ' | ')"
     }
@@ -877,6 +879,7 @@ jobs:
     foreach ($rebound in @(
             "#!/usr/bin/env bash`nset -euo pipefail`nset -- HEAD HEAD`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
             "#!/usr/bin/env bash`nset -euo pipefail`nset --`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`nset -e HEAD HEAD # note`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
             "#!/usr/bin/env bash`nset -euo pipefail`nset -e HEAD HEAD`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
             "#!/usr/bin/env bash`nset -euo pipefail`nshift`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
             "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  shift`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    return 1`n  fi`n}`ncheck `"`$@`"`n")) {

@@ -407,6 +407,8 @@ function Test-AncestryScriptBody([string] $text, [string] $callArguments) {
         foreach ($set in [regex]::Matches($line, "${commandStart}set\b(?<args>[^;&|)]*)")) {
             $optionArgument = $false
             foreach ($word in @(Get-ShellWords $set.Groups['args'].Value)) {
+                # The rest of the line is a comment.
+                if ($word.StartsWith('#')) { break }
                 if ($optionArgument) { $optionArgument = $false; continue }
                 # `--`, a lone `-` and any non-option word all start the new positional list.
                 if ($word -notmatch '^[-+][A-Za-z]+$') { return $false }
