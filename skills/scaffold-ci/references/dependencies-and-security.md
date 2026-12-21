@@ -364,6 +364,12 @@ worse than no gate. `fetch-depth: 0` is required and is not optional tuning:
           range="${BEFORE_SHA}..${HEAD_SHA}"
           if [ -z "${BEFORE_SHA}" ] || [ "${BEFORE_SHA}" = "0000000000000000000000000000000000000000" ]; then
             range="${HEAD_SHA}"
+          elif ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            # A force-moved tag's old target can be absent from the clone, and git then
+            # cannot resolve the range. Widen to everything reachable from HEAD, never
+            # narrow: the new commit is still scanned.
+            echo "::notice::push 'before' ${BEFORE_SHA} is not in this clone; scanning all history reachable from HEAD."
+            range="${HEAD_SHA}"
           fi
           "$RUNNER_TEMP/gitleaks" git -v --redact --log-opts="--diff-merges=remerge ${range}" .
 
@@ -392,7 +398,7 @@ one leaves a gap that another step fills:
 | Event | PR-range step | Push-range step | Tree scan |
 |---|---|---|---|
 | `pull_request` | runs | skipped | runs |
-| `push` (branch or tag) | **skipped** | runs; an all-zero `before` walks all history reachable from HEAD | runs |
+| `push` (branch or tag) | **skipped** | runs; an all-zero `before`, or one absent from the clone (a force-moved tag), walks all history reachable from HEAD | runs |
 | `workflow_dispatch`, `schedule` | **skipped** | **skipped** | runs |
 
 The skips are correct: outside a pull request `github.event.pull_request.base.sha` renders
@@ -471,11 +477,15 @@ under the owner/action/record rule below, not as a cleanup — the credential is
 compromised the moment it is pushed, and removing it from history changes who can find
 it, never whether it works.
 
-Verification calls the issuing provider's API to test whether each candidate is live. That
-is outbound traffic carrying suspected secrets out of a private repository, to the provider
-that issued them. It is how verification works at all, and it is an accepted trade-off
-rather than an oversight — but say so when scaffolding it, rather than letting a repository
-acquire the behaviour silently.
+Verification tries each candidate to test whether it is live. That is outbound traffic
+carrying suspected secrets out of a private repository. For an API key or token it goes to
+the issuing provider's API. For a connection string it does not: the Postgres and SQLServer
+detectors log in to whatever host the string names, with the username and password found
+beside it (TruffleHog `pkg/detectors/postgres/postgres.go` builds the connection from the
+matched host; checked at v3.100.1). That host is repository content, so whoever commits the
+string chooses the server that receives the credential. It is how verification works at
+all, and it is an accepted trade-off rather than an oversight — but say so when scaffolding
+it, rather than letting a repository acquire the behaviour silently.
 
 **A verified hit has an owner, an action and a record.** Everything above specifies how the
 sweep finds a live credential and nothing specified what happens next, so the only artefact

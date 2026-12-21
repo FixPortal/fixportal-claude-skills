@@ -35,7 +35,10 @@ param(
     [string[]]$Exempt = @(),
     # JSON { paths, vaultRoot, exempt: [{ repo, reason }] } holding the estate's scope once, so
     # the scan roots and exemptions are not retyped per run. Explicit parameters win.
-    [string]$EstateFile
+    [string]$EstateFile,
+    # The canonical checkout that adversarial-review/canonical-copies.ps1 compares copied assets
+    # against. Defaults to that script's own repository.
+    [string]$CanonicalRepo
 )
 $exemptReason = @{}
 if ($PSBoundParameters.ContainsKey('Exempt')) { foreach ($e in $Exempt) { $exemptReason[$e] = '' } }
@@ -427,6 +430,7 @@ $indexes = @(
 )
 if (-not $indexes.Count) { throw "VaultRoot contains no _index.md review records: $VaultRoot" }
 
+$copyHelper = Join-Path (Split-Path $PSScriptRoot -Parent) 'adversarial-review' 'canonical-copies.ps1'
 $today = (Get-Date).Date
 $scannedKeys = [Collections.Generic.HashSet[string]]::new([string[]]@($repos | ForEach-Object { Normalize $_.FullName }), [StringComparer]::Ordinal)
 $results = foreach ($r in $repos) {
@@ -436,6 +440,14 @@ $results = foreach ($r in $repos) {
     if (-not $head) { Error-Row $label $repo 'No HEAD commit'; continue }
     $tracked = @(Invoke-Git $repo @('ls-tree', '-r', '--name-only', 'HEAD'))
     if ($LASTEXITCODE -ne 0) { Error-Row $label $repo 'Could not read tracked files at HEAD'; continue }
+    # Verbatim copies of canonical assets are reviewed in their source repository. They are
+    # listed on the row and counted as neither drift nor new source here.
+    $copies = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if (Test-Path -LiteralPath $copyHelper) {
+        $copyArgs = @{ RepoPath = $repo; Commit = $head }
+        if ($CanonicalRepo) { $copyArgs.CanonicalRepo = $CanonicalRepo }
+        foreach ($copy in @(& $copyHelper @copyArgs)) { [void]$copies.Add("$copy") }
+    }
     $key = Normalize $repo
     $runs = @($indexes | Where-Object { if ($_.repoPath) { $_.repoPath -eq $key } else { $_.folder -eq $r.Name } } | ForEach-Object { Get-Run $repo $head $_.index $_.fm })
     # A `repo-path` naming no scanned checkout (a worktree, a moved clone) falls back to its folder
@@ -471,7 +483,7 @@ $results = foreach ($r in $repos) {
     }
     $newestResetChanged = 0
     $coverage = @(foreach ($run in $usable) {
-        $files = @($run.coveredFiles | Where-Object { [object]::ReferenceEquals($owner[$_], $run) })
+        $files = @($run.coveredFiles | Where-Object { [object]::ReferenceEquals($owner[$_], $run) -and -not $copies.Contains($_) })
         $measure = if ($files.Count) { Measure-Files $repo $run.boundarySha $files $allRemediationCommits $run.logBoundary $run.resetRoot } else { [pscustomobject]@{ commits = 0; commitIds = @(); changedFiles = @(); remediationFiles = @(); resetChanged = @(); insertions = 0; deletions = 0 } }
         $reviewAgeDays = [int]($today - [datetime]::ParseExact($run.date, 'yyyy-MM-dd', [cultureinfo]::InvariantCulture)).TotalDays
         $oldestGroupChange = Oldest-CommitDate $repo $measure.commitIds
@@ -496,7 +508,7 @@ $results = foreach ($r in $repos) {
         }
     })
     $uncoveredFiles = @($tracked | Where-Object { -not $owner.ContainsKey($_) })
-    $uncoveredSource = @($uncoveredFiles | Where-Object { $_ -match $sourceExtRegex })
+    $uncoveredSource = @($uncoveredFiles | Where-Object { $_ -match $sourceExtRegex -and -not $copies.Contains($_) })
     $uncoveredMeasure = if ($uncoveredSource.Count) { Measure-Files $repo $emptyTree $uncoveredSource } else { [pscustomobject]@{ commits = 0; commitIds = @() } }
     $uncoveredCommits = $uncoveredMeasure.commits
     $newest = if ($usable.Count) { $usable[0] } else { $null }
@@ -518,7 +530,7 @@ $results = foreach ($r in $repos) {
     # latest review. Folding those rows into the headline counted them as if they
     # were drift since the last review: on 2026-10-01 a live-home repository
     # showed 200 commits beside tip c85af4a, and git rev-list of that tip was 34.
-    $newSourceCandidates = if ($newest) { @((Invoke-Git $repo @('diff', '--name-only', '--diff-filter=d', $newest.boundarySha, 'HEAD')) | Where-Object { $_ -match $sourceExtRegex -and -not $owner.ContainsKey($_) }) } else { @($uncoveredSource) }
+    $newSourceCandidates = if ($newest) { @((Invoke-Git $repo @('diff', '--name-only', '--diff-filter=d', $newest.boundarySha, 'HEAD')) | Where-Object { $_ -match $sourceExtRegex -and -not $owner.ContainsKey($_) -and -not $copies.Contains($_) }) } else { @($uncoveredSource) }
     $newestLogBoundary = if ($usable.Count) { $usable[0].logBoundary } else { $null }
     $newSourceMeasure = if ($newest -and $newSourceCandidates.Count) { Measure-Files $repo $newest.boundarySha $newSourceCandidates $allRemediationCommits $newestLogBoundary $newest.resetRoot } else { [pscustomobject]@{ commitIds = @(); changedFiles = $newSourceCandidates; remediationFiles = @(); resetChanged = @(); insertions = 0; deletions = 0 } }
     $newSource = @($newSourceMeasure.changedFiles)
@@ -535,7 +547,7 @@ $results = foreach ($r in $repos) {
         $sinceIns += [int]$coverage[0].insertions
         $sinceDel += [int]$coverage[0].deletions
     } elseif ($newest) {
-        $ownedSince = @((Invoke-Git $repo @('diff', '--name-only', '--diff-filter=d', $newest.boundarySha, 'HEAD')) | Where-Object { $owner.ContainsKey($_) })
+        $ownedSince = @((Invoke-Git $repo @('diff', '--name-only', '--diff-filter=d', $newest.boundarySha, 'HEAD')) | Where-Object { $owner.ContainsKey($_) -and -not $copies.Contains($_) })
         if ($ownedSince.Count) {
             $headline = Measure-Files $repo $newest.boundarySha $ownedSince $allRemediationCommits $newest.logBoundary
             $changedFiles = @($headline.changedFiles)
@@ -609,6 +621,7 @@ $results = foreach ($r in $repos) {
         unusable = @($runs | Where-Object { -not $_.usable -and $_.reason -ne 'document-review' } | ForEach-Object { [pscustomobject]@{ indexPath = $_.indexPath; reason = $_.reason; detail = $_.detail; waiver = $_.waiver } })
         uncovered = [pscustomobject]@{ files = $uncoveredFiles; source = $uncoveredSource; sourceFiles = $uncoveredSource.Count; commits = $uncoveredCommits }
         score = [int]$score; newSource = $newSource; remediationFiles = $remediationFiles
+        canonicalCopies = @($copies)
         oldestUnreviewedChange = $oldestChange; openReviewCount = $openReviews.Count
         oldestOpenReviewDate = $oldestOpenDate; oldestOpenReviewAgeDays = $oldestOpenAge
     }

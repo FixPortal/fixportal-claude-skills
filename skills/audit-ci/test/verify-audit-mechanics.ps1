@@ -124,7 +124,7 @@ try {
         # The job `id` is the counting identity and has no fallback. While `name|started_at`
         # stood behind it, evidence collected before SKILL.md step 3 required `id` silently
         # took the lossy path -- which is precisely the payload shape most likely to collapse
-        # two legs. Missing, non-numeric and non-positive are all refused. (CodeRabbit, #135.)
+        # two legs. Missing, non-numeric and non-positive are all refused. (code review.)
         @{ Name = 'omitted job id'; Expect = 'omitted a valid Actions job id'; Mutate = { param($value) $value.jobs[1].PSObject.Properties.Remove('id') } },
         @{ Name = 'null job id'; Expect = 'omitted a valid Actions job id'; Mutate = { param($value) $value.jobs[1].id = $null } },
         @{ Name = 'non-numeric job id'; Expect = 'omitted a valid Actions job id'; Mutate = { param($value) $value.jobs[1].id = 'abc' } },
@@ -199,7 +199,7 @@ try {
     # job ids to declare the same `name:`, and the Actions API reports started_at to the
     # second. Identity was `name|started_at`, so the second leg was dropped and the lane
     # understated, turning an APPROVED_EXCEPTION into COMPLIANT. Keyed on the job `id`,
-    # both are counted. (CodeRabbit, PR #135.)
+    # both are counted. (code review.)
     $collidingPath = Join-Path $tempRoot 'colliding-legs.json'
     $colliding = Get-Content -LiteralPath $approvalEvidencePath -Raw | ConvertFrom-Json
     $colliding.jobs[1].name = $colliding.jobs[0].name
@@ -349,6 +349,7 @@ try {
     Copy-Item (Join-Path $scaffoldRoot 'assets/assert_gate_coverage.py') (Join-Path $repo '.github/scripts/assert_gate_coverage.py')
     Copy-Item (Join-Path $scaffoldRoot 'assets/assert_workflow_hygiene.py') (Join-Path $repo '.github/scripts/assert_workflow_hygiene.py')
     Copy-Item (Join-Path $scaffoldRoot 'assets/review-policy-guard.yml') (Join-Path $repo '.github/workflows/review-policy-guard.yml')
+    Copy-Item (Join-Path $scaffoldRoot 'assets/secret-sweep.yml') (Join-Path $repo '.github/workflows/secret-sweep.yml')
     # A real target-context trigger, as the rollout ships it. A stub with no `on:` let the
     # contract pass while it ran hygiene without the guard's PRIVILEGED_TRIGGER_NO_CHECKOUT,
     # which failed every real repo carrying review-tier.yml.
@@ -695,7 +696,7 @@ jobs:
     catch { $branchAndTagFailed = $true }
     if (-not $branchAndTagFailed) { throw 'A tag-capable branch-and-tag job skipped ancestry validation.' }
     [IO.File]::WriteAllText($releasePath, $release.Replace("`r`n", "`n"))
-    $shipLacksAncestry = "job 'ship' in 'release\.yml' must have exactly one ancestry assertion"
+    $shipLacksAncestry = "job 'ship' in 'release\.yml' must have at least one ancestry assertion"
     $mainlineNameGate = $release.Replace("  ship:`n", "  ship:`n    if: github.ref_name == 'main' && github.ref_type == 'branch'`n")
     $mainlineNameGate = Remove-FirstShipAncestry $mainlineNameGate
     [IO.File]::WriteAllText($releasePath, $mainlineNameGate.Replace("`r`n", "`n"))
@@ -751,6 +752,206 @@ jobs:
     catch { $alwaysJobFailed = $true }
     if (-not $alwaysJobFailed) { throw 'A mainline-or-always() job without ancestry validation passed.' }
     [IO.File]::WriteAllText($releasePath, $release.Replace("`r`n", "`n"))
+
+    # --- 2026-11-29 canonical round (B1-B8). Each case restores what it edits. ---
+    function Invoke-ContractPasses([string] $because, [hashtable] $arguments = $contractArguments) {
+        try { return (& $contractCheck @arguments) } catch { throw "$($because): $_" }
+    }
+    function Write-Fixture([string] $path, [string] $text, [string] $original) {
+        if ($text -eq $original) { throw "the fixture for $path mutated nothing; the case would be vacuous" }
+        [IO.File]::WriteAllText($path, $text.Replace("`r`n", "`n"))
+    }
+    # B2: a disjunction INSIDE a conjunct cannot admit a tag; one at the top level can.
+    Write-Fixture $releasePath (Remove-FirstShipAncestry $release.Replace("  ship:`n", "  ship:`n    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')`n")) $release
+    $null = Invoke-ContractPasses 'A mainline job whose || sits inside a parenthesised conjunct was treated as tag-capable (B2)'
+    Write-Fixture $releasePath (Remove-FirstShipAncestry $release.Replace("  ship:`n", "  ship:`n    if: (github.ref == 'refs/heads/main' && github.event_name == 'push') || github.event_name == 'release'`n")) $release
+    Assert-ContractFails 'A top-level || beside a parenthesised mainline conjunction skipped ancestry validation (B2)' $shipLacksAncestry
+    # B3: the authenticated forms, step-scoped GIT_CONFIG_* and an extraheader unset by an EXIT trap.
+    $shipFetch = "          # ship ancestry`n          git fetch --no-tags origin main"
+    foreach ($auth in @(
+            "          auth_header=`"AUTHORIZATION: basic `$(printf 'x-access-token:%s' `"`$FETCH_TOKEN`" | base64 -w0)`"`n          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=`"http.https://github.com/.extraheader`" GIT_CONFIG_VALUE_0=`"`$auth_header`"",
+            "          auth_header=`"AUTHORIZATION: basic `$(printf 'x-access-token:%s' `"`$FETCH_TOKEN`" | base64 -w0)`"`n          git config --local `"http.https://github.com/.extraheader`" `"`$auth_header`"`n          trap 'git config --local --unset `"http.https://github.com/.extraheader`" 2>/dev/null || true' EXIT")) {
+        Write-Fixture $releasePath $release.Replace($shipFetch, "          # ship ancestry`n$auth`n          git fetch --no-tags origin main") $release
+        $null = Invoke-ContractPasses 'An authenticated ancestry fetch was refused (B3)'
+    }
+    # B4: a peeled SHA, a single-command step and a HIGH repository script are accepted...
+    $shipIf = 'if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then'
+    $shipIfAt = $release.IndexOf($shipIf, [StringComparison]::Ordinal)
+    Write-Fixture $releasePath ($release.Remove($shipIfAt, $shipIf.Length).Insert($shipIfAt, 'if ! git merge-base --is-ancestor "${GITHUB_SHA}^{commit}" FETCH_HEAD; then')) $release
+    $null = Invoke-ContractPasses 'A peeled ^{commit} ancestry SHA was refused (B4)'
+    $shipStep = [regex]::Match($release, '(?s)      - name: Assert the tagged commit is reachable from main\n.*?          fi\n').Value
+    if (-not $shipStep) { throw 'the ship ancestry step fixture did not match' }
+    $singleStep = "      - name: Assert the tagged commit is reachable from main`n        run: git merge-base --is-ancestor `"`${GITHUB_SHA}^{commit}`" origin/main`n"
+    $singleRelease = $release.Replace($shipStep, $singleStep)
+    # origin/main exists on a tag run only after a full checkout, so the form needs fetch-depth: 0.
+    Write-Fixture $releasePath $singleRelease $release
+    Assert-ContractFails 'A single-command ancestry step on a depth-1 checkout was accepted (B4)' 'without a fetch-depth: 0 checkout'
+    $fullCheckout = $singleRelease.Replace("      - uses: actions/checkout@v7`n      - name: Assert the tagged commit is reachable from main`n        run: git merge-base", "      - uses: actions/checkout@v7`n        with:`n          fetch-depth: 0`n      - name: Assert the tagged commit is reachable from main`n        run: git merge-base")
+    Write-Fixture $releasePath $fullCheckout $singleRelease
+    $null = Invoke-ContractPasses 'A single-command ancestry step against origin/main was refused (B4)'
+    $laterCheckout = $singleRelease.Replace("        run: git merge-base --is-ancestor `"`${GITHUB_SHA}^{commit}`" origin/main`n", "        run: git merge-base --is-ancestor `"`${GITHUB_SHA}^{commit}`" origin/main`n      - uses: actions/checkout@v7`n        with:`n          fetch-depth: 0`n")
+    Write-Fixture $releasePath $laterCheckout $singleRelease
+    Assert-ContractFails 'A full checkout AFTER the single-command ancestry step was credited to it (B4 review)' 'without a fetch-depth: 0 checkout'
+    Write-Fixture $releasePath $fullCheckout.Replace('" origin/main', '" origin/feature') $fullCheckout
+    Assert-ContractFails 'A single-command ancestry step against another branch was accepted (B4)' $shipLacksAncestry
+    $scriptStep = "      - name: Assert the tagged commit is reachable from main`n        run: |`n          set -euo pipefail`n          git fetch --no-tags origin main`n          ./scripts/assert-release.sh `"`$GITHUB_SHA`" FETCH_HEAD`n"
+    $releaseScript = Join-Path $repo 'scripts/assert-release.sh'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $releaseScript) -Force | Out-Null
+    $goodScript = "#!/usr/bin/env bash`nset -euo pipefail`ntagged=`"`$(git rev-parse `"`$1^{commit}`")`"`ngit merge-base --is-ancestor `"`$tagged`" `"`$2`"`n"
+    [IO.File]::WriteAllText($releaseScript, $goodScript)
+    $policyFile = Join-Path $repo '.claude/review-policy.json'
+    $policyOriginal = [IO.File]::ReadAllText($policyFile)
+    Write-Fixture $releasePath $release.Replace($shipStep, $scriptStep) $release
+    Write-Fixture $policyFile $policyOriginal.Replace('"high": [', '"high": [ "scripts/assert-release.sh",') $policyOriginal
+    # CI checks out only what is tracked, so an untracked script gates nothing there.
+    Assert-ContractFails 'An untracked ancestry script was accepted (B4)' 'which is not tracked'
+    Invoke-ApprovalGit -C $repo add scripts/assert-release.sh
+    [IO.File]::WriteAllText($policyFile, $policyOriginal)
+    Assert-ContractFails 'An ancestry script that is not HIGH was accepted (B4)' 'which is not HIGH'
+    Write-Fixture $policyFile $policyOriginal.Replace('"high": [', '"high": [ "scripts/assert-release.sh",') $policyOriginal
+    $null = Invoke-ContractPasses 'A HIGH ancestry script given the SHA and FETCH_HEAD was refused (B4)'
+    [IO.File]::WriteAllText($releaseScript, "#!/usr/bin/env bash`nset -euo pipefail`nif ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n  echo 'not reachable' >&2`n  exit 1`nfi`n")
+    $null = Invoke-ContractPasses 'An if-not ancestry script that exits 1 was refused (B4)'
+    # ...but not one whose exit status is masked, in the step or in the script, nor one that
+    # only mentions merge-base in a comment or an echo, nor one without errexit.
+    Write-Fixture $releasePath $release.Replace($shipStep, $scriptStep.Replace('FETCH_HEAD', 'FETCH_HEAD || true')) $release
+    Assert-ContractFails 'A masked ancestry script call was accepted (B4)' 'masks its ancestry script'
+    Write-Fixture $releasePath $release.Replace($shipStep, $scriptStep) $release
+    foreach ($weak in @(
+            "#!/usr/bin/env bash`necho trusted`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`n# git merge-base --is-ancestor `"`$1`" `"`$2`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`necho 'git merge-base --is-ancestor'`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`ngit merge-base --is-ancestor `"`$1`" `"`$2`" || true`n",
+            "#!/usr/bin/env bash`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n")) {
+        [IO.File]::WriteAllText($releaseScript, $weak)
+        Assert-ContractFails "An ancestry script that does not enforce merge-base was accepted (B4): $($weak -replace "`n", ' | ')" 'never runs git merge-base --is-ancestor fail-closed'
+    }
+    # Round two of a code review. Errexit turned off anywhere, operands not bound to the
+    # tagged commit and the fetched mainline, and failure statements bash does not fail on.
+    foreach ($weak in @(
+            "#!/usr/bin/env bash`nset -e`nset +e`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`necho done`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`nset +o errexit`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`ngit merge-base --is-ancestor HEAD HEAD`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`ngit merge-base --is-ancestor `"`$1`" `"`$1`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`ngit merge-base --is-ancestor `"`$2`" `"`$1`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`ncode=0`nif ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n  exit `"`$code`"`nfi`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`nif ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n  exit `"`$unset`"`nfi`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    return 1`n  fi`n}`necho never called`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    return 1`n  fi`n}`ncheck `"`$2`" `"`$1`"`n")) {
+        [IO.File]::WriteAllText($releaseScript, $weak)
+        Assert-ContractFails "An ancestry script that does not bind or enforce merge-base was accepted (B4 review): $($weak -replace "`n", ' | ')" 'never runs git merge-base --is-ancestor fail-closed'
+    }
+    foreach ($strong in @(
+            "#!/usr/bin/env bash`nset -euo pipefail`nfailure=1`nif ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n  exit `"`$failure`"`nfi`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`nif ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n  false`nfi`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    return 1`n  fi`n}`ncheck `"`$1`" `"`$2`"`n")) {
+        [IO.File]::WriteAllText($releaseScript, $strong)
+        $null = Invoke-ContractPasses "A fail-closed ancestry script was refused (B4 review): $($strong -replace "`n", ' | ')"
+    }
+    # The shape a consumer's release-eligibility gate uses: positional checks with usage text,
+    # a peeled rev-parse into a variable, and the SHA as the call's SECOND argument.
+    [IO.File]::WriteAllText($releaseScript, "#!/usr/bin/env bash`nset -euo pipefail`nrepo_dir=`"`${1:?usage: x <repo-dir> <tagged-ref> <main-ref>}`"`ntagged_ref=`"`${2:?usage: x <repo-dir> <tagged-ref> <main-ref>}`"`nmain_ref=`"`${3:?usage: x <repo-dir> <tagged-ref> <main-ref>}`"`ncd `"`$repo_dir`"`ntagged_commit=`"`$(git rev-parse `"`${tagged_ref}^{commit}`")`"`nif ! git merge-base --is-ancestor `"`$tagged_commit`" `"`$main_ref`"; then`n  echo `"::error::not reachable`"`n  exit 1`nfi`n")
+    Write-Fixture $releasePath $release.Replace($shipStep, $scriptStep.Replace('./scripts/assert-release.sh "$GITHUB_SHA" FETCH_HEAD', './scripts/assert-release.sh "$GITHUB_WORKSPACE" "$GITHUB_SHA" FETCH_HEAD')) $release
+    $null = Invoke-ContractPasses 'A positional, peeled release-eligibility script was refused (B4 review)'
+    Write-Fixture $releasePath $release.Replace($shipStep, $scriptStep.Replace('./scripts/assert-release.sh "$GITHUB_SHA" FETCH_HEAD', './scripts/assert-release.sh "$GITHUB_SHA" "$GITHUB_WORKSPACE" FETCH_HEAD')) $release
+    Assert-ContractFails 'A release-eligibility script given the SHA in the wrong position was accepted (B4 review)' 'never runs git merge-base --is-ancestor fail-closed'
+    [IO.File]::WriteAllText($releasePath, $release.Replace("`r`n", "`n"))
+    Invoke-ApprovalGit -C $repo rm --cached --quiet -f scripts/assert-release.sh
+    [IO.File]::WriteAllText($policyFile, $policyOriginal)
+    Remove-Item -LiteralPath $releaseScript -Force
+    Remove-Item -LiteralPath (Split-Path -Parent $releaseScript) -Force
+    [IO.File]::WriteAllText($releasePath, $release.Replace("`r`n", "`n"))
+
+    # B5: a per-test timeout on a continuation line, or in a folded block, is still on the command.
+    $testLine = '          dotnet test Example.sln --blame-hang-timeout 30s'
+    Write-Fixture $workflowPath $workflow.Replace($testLine, "          dotnet test Example.sln \`n            --blame-hang-timeout 30s") $workflow
+    $null = Invoke-ContractPasses 'A --blame-hang-timeout on a backslash continuation line was reported missing (B5)'
+    Write-Fixture $workflowPath $workflow.Replace("      - run: |`n$testLine", "      - run: >-`n          dotnet test Example.sln`n          --blame-hang-timeout 30s") $workflow
+    $null = Invoke-ContractPasses 'A --blame-hang-timeout in a folded run block was reported missing (B5)'
+    # A backslash followed by a space escapes the space; only a FINAL backslash continues.
+    Write-Fixture $workflowPath $workflow.Replace($testLine, "          dotnet test Example.sln \ `n            --blame-hang-timeout 30s") $workflow
+    Assert-ContractFails 'A backslash followed by trailing whitespace was read as a continuation (B5 review)' 'has no per-test timeout'
+    # A blank line after the backslash ends the command, so the flag below it is not on it.
+    Write-Fixture $workflowPath $workflow.Replace($testLine, "          dotnet test Example.sln \`n`n            --blame-hang-timeout 30s") $workflow
+    Assert-ContractFails 'A flag separated from its continued command by a blank line was credited to it (B5)' 'has no per-test timeout'
+    # B8: an MTP repository (global.json test.runner) has no per-test flag to require.
+    $globalJson = Join-Path $repo 'global.json'
+    Write-Fixture $workflowPath $workflow.Replace(' --blame-hang-timeout 30s', '') $workflow
+    [IO.File]::WriteAllText($globalJson, '{ "test": { "runner": "Microsoft.Testing.Platform" } }')
+    $mtp = Invoke-ContractPasses 'An MTP repository was required to carry a per-test flag (B8)'
+    if (@($mtp.MtpJobsWithoutPerTestCeiling) -notcontains 'build') { throw "An MTP job passed without being reported unmeasured (B8): $($mtp.MtpJobsWithoutPerTestCeiling)" }
+    Remove-Item -LiteralPath $globalJson -Force
+    Assert-ContractFails 'A VSTest repository passed without a per-test flag (B8)' 'has no per-test timeout'
+    [IO.File]::WriteAllText($workflowPath, $workflow.Replace("`r`n", "`n"))
+    # global.json is an audit input now, so an uncommitted one is refused like a workflow.
+    [IO.File]::WriteAllText($globalJson, '{ "test": { "runner": "Microsoft.Testing.Platform" } }')
+    Assert-ContractFails 'An uncommitted global.json passed the clean-checkout check' 'differ from the checkout HEAD.*global\.json' $cleanContractArguments
+    Remove-Item -LiteralPath $globalJson -Force
+
+    # B1: a PUBLIC repository has no private secret job by design; unknown visibility keeps it.
+    $secretsJob = [regex]::Match($workflow, '(?s)  secrets:\n.*?(?=  publish:\n)').Value
+    $publicWorkflow = $workflow.Replace($secretsJob, '').Replace('    needs: [build, frontend, secrets, gate-coverage]', '    needs: [build, frontend, gate-coverage]').Replace("          GATE_STEP_IF_EXEMPT: secrets/scan-pr-range secrets/scan-push-range`n", '')
+    Write-Fixture $workflowPath $publicWorkflow $workflow
+    $publicArguments = $contractArguments.Clone(); $publicArguments.Visibility = 'public'
+    $public = Invoke-ContractPasses 'A public repository without a private secret job failed (B1)' $publicArguments
+    if ($public.SecretJob -notmatch 'not applicable') { throw "A public repository's skipped secret job was not reported (B1): $($public.SecretJob)" }
+    $privateArguments = $contractArguments.Clone(); $privateArguments.Visibility = 'private'
+    Assert-ContractFails 'A private repository without a secret job passed (B1)' 'Cannot locate the scaffold-ci private secret job' $privateArguments
+    # No -Visibility: the checker may ask gh, and must never read an unanswered question as public.
+    Assert-ContractFails 'A repository of unstated visibility without a secret job passed (B1)' 'Cannot locate the scaffold-ci private secret job'
+    # GH_REPO naming another, public repository must not stand in for the audited one.
+    $priorGhRepo = $env:GH_REPO
+    $env:GH_REPO = 'cli/cli'
+    try { Assert-ContractFails 'GH_REPO naming a public repository waived the secret job (B1)' 'visibility: unknown' }
+    finally { $env:GH_REPO = $priorGhRepo }    [IO.File]::WriteAllText($workflowPath, $workflow.Replace("`r`n", "`n"))
+
+    # The weekly verified sweep is the other half of the private secret
+    # contract. A private (or unstated) repository without secret-sweep.yml fails; public is waived.
+    $sweepPath = Join-Path $repo '.github/workflows/secret-sweep.yml'
+    $sweepText = [IO.File]::ReadAllText($sweepPath)
+    Remove-Item -LiteralPath $sweepPath -Force
+    try {
+        Assert-ContractFails 'A private repository without secret-sweep.yml passed' 'missing \.github/workflows/secret-sweep\.yml' $privateArguments
+        Assert-ContractFails 'A repository of unstated visibility without secret-sweep.yml passed' 'missing \.github/workflows/secret-sweep\.yml'
+        $publicNoSweep = Invoke-ContractPasses 'A public repository without secret-sweep.yml failed' $publicArguments
+        if ($publicNoSweep.SecretSweep -notmatch 'not applicable') { throw "A public repository's waived sweep was not reported: $($publicNoSweep.SecretSweep)" }
+    }
+    finally { [IO.File]::WriteAllText($sweepPath, $sweepText) }
+
+    # B7: a required lane with no .NET job cannot be cost-measured, so it says so instead of failing.
+    $dotnetSteps = [regex]::Match($workflow, '(?s)      - uses: actions/setup-dotnet@v6\n      - run: \|\n          dotnet tool restore\n.*?--blame-hang-timeout 30s\n').Value
+    if (-not $dotnetSteps) { throw 'the build job .NET steps fixture did not match' }
+    Write-Fixture $workflowPath $workflow.Replace($dotnetSteps, "      - run: npm test`n") $workflow
+    $jsArguments = $contractArguments.Clone(); $jsArguments.Remove('ActionsEvidencePath')
+    $js = Invoke-ContractPasses 'A required lane with no .NET job reported its cost evidence missing (B7)' $jsArguments
+    if ($js.CostEvidence.Status -ne 'NOT_MEASURED') { throw "A non-.NET required lane was not reported NOT_MEASURED (B7): $($js.CostEvidence.Status)" }
+    [IO.File]::WriteAllText($workflowPath, $workflow.Replace("`r`n", "`n"))
+
+    # B6: a guard that keeps every canonical line and adds its own is a sanctioned superset only
+    # when .github/canonical-assets.json records its hash; one that drops a canonical line is drift.
+    $guardPath = Join-Path $repo '.github/workflows/review-policy-guard.yml'
+    $manifestPath = Join-Path $repo '.github/canonical-assets.json'
+    $guardOriginal = [IO.File]::ReadAllText($guardPath)
+    $manifestOriginal = [IO.File]::ReadAllText($manifestPath)
+    Write-Fixture $guardPath ($guardOriginal.TrimEnd("`n") + "`n`n      - name: Repository topology assertions`n        run: python3 .github/scripts/assert_gate_topology.py`n") $guardOriginal
+    Assert-ContractFails 'An extended guard with no manifest record passed (B6)' 'records no hash'
+    $python = if (Get-Command python3 -ErrorAction SilentlyContinue) { 'python3' } else { 'python' }
+    $hashCode = 'import importlib.util, pathlib, sys; s = importlib.util.spec_from_file_location("a", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.asset_hash(pathlib.Path(sys.argv[2])))'
+    $guardHash = (& $python -I -c $hashCode (Join-Path $scaffoldRoot 'assets/assert_canonical_assets.py') $guardPath | Select-Object -Last 1)
+    [IO.File]::WriteAllText($manifestPath, "{ `"schema`": 1, `"assets`": [ { `"path`": `".github/workflows/review-policy-guard.yml`", `"sha256`": `"$guardHash`", `"verbatim`": false } ] }`n")
+    $supersetResult = Invoke-ContractPasses 'A guard recorded as a sanctioned superset failed (B6)'
+    if (-not @($supersetResult.ExtendedAssets | Where-Object { $_ -match 'review-policy-guard\.yml' }).Count) { throw "A sanctioned guard superset was not reported (B6): $($supersetResult.ExtendedAssets)" }
+    Write-Fixture $guardPath $guardOriginal.Replace('          set -euo pipefail', '          set -eu') $guardOriginal
+    [IO.File]::WriteAllText($manifestPath, "{ `"schema`": 1, `"assets`": [ { `"path`": `".github/workflows/review-policy-guard.yml`", `"sha256`": `"$guardHash`", `"verbatim`": false } ] }`n")
+    Assert-ContractFails 'A guard that dropped canonical lines passed as a superset (B6)' 'lacks \d+ canonical line'
+    [IO.File]::WriteAllText($guardPath, $guardOriginal)
+    [IO.File]::WriteAllText($manifestPath, $manifestOriginal)
+    # The verbatim checkers stay byte-compared: an appended line is drift there whatever the manifest says.
+    $hygieneCopy = Join-Path $repo '.github/scripts/assert_workflow_hygiene.py'
+    $hygieneCopyOriginal = [IO.File]::ReadAllText($hygieneCopy)
+    Write-Fixture $hygieneCopy ($hygieneCopyOriginal + "# local`n") $hygieneCopyOriginal
+    Assert-ContractFails 'A verbatim checker with an appended line passed (B6)' 'Scaffold asset drift: \.github/scripts/assert_workflow_hygiene\.py'
+    [IO.File]::WriteAllText($hygieneCopy, $hygieneCopyOriginal)
     $approvedContractArguments = $contractArguments.Clone()
     Write-ApprovalVariant (Join-Path $repo '.claude/ci-budget-approval.json') { param($v) $v.head_sha = $repoApprovalAncestor }
     Invoke-ApprovalGit -C $repo add .claude/ci-budget-approval.json
@@ -834,7 +1035,7 @@ jobs:
         # A mainline `if:` on ONE STEP must not exempt the whole job. `^\s+if:` matched at
         # any indentation, so one unrelated step-level guard made every publish step in
         # that job escape the publish detector, the ordering check, the continue-on-error
-        # check and the ancestry assertion. Fail-open, one line away. (CodeRabbit, #135.)
+        # check and the ancestry assertion. Fail-open, one line away. (code review.)
         @{ Name = 'step-level mainline condition exempts the job'
            Old = "      - uses: actions/checkout@v7`n      - if: startsWith(github.ref, 'refs/tags/')`n        run: |`n          set -euo pipefail`n          # deliver ancestry`n          git fetch --no-tags origin main"
            # The condition is on its OWN line under a step, which is the shape `^\s+if:`
@@ -854,7 +1055,7 @@ jobs:
     # body. Probed: `# continue-on-error: true` and an unquoted `echo continue-on-error:
     # true` both match the pattern, so a diagnostic line in a shell script could reject a
     # correct tag-fired publish job. Block-scalar bodies are excluded before the scan;
-    # this is the case that fails if that exclusion is removed. (Raised by Gitar on #135.)
+    # this is the case that fails if that exclusion is removed. (Raised in code review.)
     $shellComment = $release.Replace(
         "          # deliver ancestry`n",
         "          # deliver ancestry`n          # continue-on-error: true`n          echo continue-on-error: true`n")
@@ -867,7 +1068,7 @@ jobs:
     # diagnostic script` is a valid block-scalar header; a header regex anchored on
     # end-of-line does not see it, the body is scanned as mapping lines, and the diagnostic
     # line inside rejects a correct publish job. Same false RED as above, reached by a
-    # header spelling rather than a body one. (CodeRabbit, PR #135.)
+    # header spelling rather than a body one. (code review.)
     $commentedHeader = $shellComment.Replace("        run: |`n", "        run: | # diagnostic script`n")
     if ($commentedHeader -eq $shellComment) { throw 'the commented block-scalar header fixture mutated nothing; the case would be vacuous' }
     [IO.File]::WriteAllText($releasePath, $commentedHeader.Replace("`r`n", "`n"))
@@ -1103,7 +1304,7 @@ jobs:
 
     # The permitted-difference scope must bind BOTH alternatives to the start of the line.
     # Unanchored, `.github/workflows/` matched inside any comment that mentions a workflow
-    # path, so a comment swapping the mainline token would be normalised away (Gitar, #276).
+    # path, so a comment swapping the mainline token would be normalised away (code review).
     $contractText = Get-Content -LiteralPath $contractCheck -Raw
     $scope = [regex]::Match($contractText, "(?m)^\s*\`$fieldLine\s*=\s*'([^']+)'").Groups[1].Value
     if (-not $scope) { throw 'could not read $fieldLine from test-scaffold-contract.ps1' }

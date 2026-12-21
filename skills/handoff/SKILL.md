@@ -47,13 +47,13 @@ procedure below for the answer given.
 
 ### 1. Resolve the target and read its rule file
 
-| Target | Rule file |
+| Target | User instruction sources |
 |---|---|
 | Claude Code | `~/.claude/CLAUDE.md` |
 | Codex | `~/.codex/AGENTS.md` |
-| Copilot CLI | `~/.copilot/copilot-instructions.md` |
-| Kimi Code | `~/.kimi-code/AGENTS.md` |
-| Antigravity / Gemini | `~/.gemini/GEMINI.md` |
+| Copilot CLI | `~/.copilot/copilot-instructions.md` and personal `*.instructions.md` files under `~/.copilot/instructions/`, when present |
+| Kimi Code | `~/.agents/AGENTS.md` and the optional `AGENTS.md` under `KIMI_CODE_HOME` (default `~/.kimi-code/`) |
+| Antigravity | `AGENTS.md` or `GEMINI.md` under `~/.gemini/` or `~/.gemini/config/`, plus applicable rules under `~/.gemini/config/rules/` and `~/.gemini/antigravity-cli/rules/` |
 
 Codex and Copilot CLI are separate targets with separate rule files — do not
 read one and assume it covers the other.
@@ -76,11 +76,10 @@ identify a single vendor: the empty case is a model the registry does not
 know, the multi-vendor case a query too loose to route, and both end the same
 way — name no target and record what was asked for instead.
 
-Read it at runtime — do not recall it from memory or from this session's own
-rule file. Do not assume the rule files have reached parity; they have not,
-and closing that gap on every handoff is why this step exists. Where the
-target has no rule file, say so plainly in the brief rather than implying a
-coverage that does not exist.
+Read the target’s instruction sources at runtime. If none of its user
+instruction sources exist, record that in the brief and check for applicable
+workspace instructions. The handoff records the rules that actually apply to
+the target session.
 
 ### 2. Gather git state — read-only
 

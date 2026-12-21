@@ -4,7 +4,7 @@
   "_minVendorsComment": "Raised 2 -> 3 on 2026-09-18, when the panel went to one seat per vendor across five vendors. 2 was slack enough that a run could proceed on two vendors while reporting cross-vendor coverage. It is NOT set to 4, which the seat count would otherwise suggest: this value is enforced at THREE sites and two are RUNTIME, not config -- run-review.ps1 checks the enabled set once up front, then Dies if fewer than this many vendors PRODUCE Phase 1 findings, and again on Phase 2 cross-examinations. A seat is dropped from those counts by a wrapper outage OR by writing an off-contract finding heading, and the latter is observed twice (2026-08-16, 2026-08-17 -- the second left five reviewers counting as four vendors). At 4 a single outage plus one formatting quirk kills the chunk and forces a re-run of every seat; 3 absorbs the documented double-loss and still cannot be satisfied by a self-review panel.",
   "minVendors": 3,
 
-  "_selectComment": "A seat's `select` block is passed to model-registry/resolve.py as --tier/--vendor/--family/--channel, and the best-ranked match becomes the seat's model. RESOLUTION IS FATAL WHEN EMPTY: a seat whose constraint matches nothing kills the run rather than quietly leaving the panel a vendor short, because a silently dropped vendor is indistinguishable from a clean review (model-routing-traps.md traps 2 and 9). `family` is an id prefix and exists for the constraint a tier cannot express -- reviewer F explicitly selects the Opus lineage within `frontier`. On 2026-10-15 the owner replaced Fable with Opus after moving to Pro, accepting reviewer/judge lineage overlap; the cross-vendor OpenAI judge audit remains configured. A literal `model` may still be written instead of `select` to pin a seat; it bypasses the registry entirely, so state why in the seat's comment. The registry is OPTIONAL to the driver: a literal `model` written BESIDE `select` is used only when ../model-registry is absent (a host without the registry, e.g. the public mirror), and a select-only seat on such a host kills the run naming the seat. PUBLIC MIRROR: the model-registry skill is not published alongside this one, so EVERY `select` here carries a literal `model` fallback, pinned to the id the registry resolved for that constraint when this copy was published. With ../model-registry installed beside this skill the `select` wins and the pin is ignored; without it the pin runs. The pins age -- update them, or install a registry, when a vendor ships a newer model.",
+  "_selectComment": "A seat's `select` block is passed to model-registry/resolve.py as --tier/--vendor/--family/--channel, and the best-ranked match becomes the seat's model. RESOLUTION IS FATAL WHEN EMPTY: a seat whose constraint matches nothing kills the run rather than quietly leaving the panel a vendor short, because a silently dropped vendor is indistinguishable from a clean review (model-routing-traps.md traps 2 and 9). `family` is an id prefix and exists for the constraint a tier cannot express -- reviewer F explicitly selects a lineage within `frontier`. On 2026-10-15 the owner replaced Fable with Opus after moving to Pro, accepting reviewer/judge lineage overlap; on 2026-11-20 the owner switched F back to Fable. The cross-vendor OpenAI judge audit remains configured. A literal `model` may still be written instead of `select` to pin a seat; it bypasses the registry entirely, so state why in the seat's comment. The registry is OPTIONAL to the driver: a literal `model` written BESIDE `select` is used only when ../model-registry is absent (a host without the registry, e.g. the public mirror), and a select-only seat on such a host kills the run naming the seat. PUBLIC MIRROR: the model-registry skill is not published alongside this one, so EVERY `select` here carries a literal `model` fallback, pinned to the id the registry resolved for that constraint when this copy was published. With ../model-registry installed beside this skill the `select` wins and the pin is ignored; without it the pin runs. The pins age -- update them, or install a registry, when a vendor ships a newer model.",
 
   "wrappers": {
     "_comment": "Each wrapper is a sibling .ps1. Required minimum parameters: -Instruction -DiffPath -FindingsPath -ContextPath -Model. Optional capabilities: -InstructionPath -Effort -RepoPath -OutPath -UsageSidecarPath. All return review text on stdout and non-zero on failure; the driver introspects optional parameters. Subscription-backed CLI wrappers are primary, with declared fallbacks only.",
@@ -33,22 +33,22 @@
 
   "reviewers": [
     {
-      "_comment": "z.AI reviewer (GLM), promoted from supplemental trial to a counted seat by the owner on 2026-10-10 for continued use on the GLM Coding Plan (Lite intended). The promotion rests on z.AI's own positioning of GLM-5.3 as its flagship, NOT on review-quality evidence from this panel: UNVERIFIED that its findings are accepted at a rate comparable to the other seats. RE-DEMOTE (restore `supplemental: true`) IF per-seat acceptance trails the lowest other seat across the next few full runs, or if Lite credit exhaustion drops the seat from more than a quarter of chunks -- a seat the quota cannot sustain is a vendor that vanishes mid-run, and minVendors only absorbs that for so long. Resolved through the registry like every other seat: glm-5.3 is tier frontier, rank 999. It reaches the machine only through glm-review.ps1 (isolated Claude Code, no tools, no repo access, Windows DPAPI credential), which is why repoAccess is false and no fallbackWrapper exists. Deliberately absent from roles.judge, judgeAudit and verifier: this promotion is a review seat, not an adjudication one.",
+      "_comment": "z.AI reviewer (GLM) via the metered API (glm-review.ps1; DPAPI key under %LOCALAPPDATA%/YourOrg/glm-trial/zai-api-key.clixml). Counted seat since 2026-10-10. MOVED from the GLM Coding Plan CLI route to the API on 2026-11-30, when the owner cancelled the plan after repeated 5-hour quota timeouts and bought an API token bundle. The bundle is time-limited: when it empties or expires the preflight fails with z.AI code 1113 and, because the seat counts, the run stops. Top up, or set `enabled: false`. Resolves through the registry on channel api; glm-5.3 is the only z.AI id with api availability there. No review-quality evidence: RE-DEMOTE (`supplemental: true`) IF per-seat acceptance trails the lowest other seat across the next few full runs, the preflight fails on repeat, or the bundle cannot sustain it. repoAccess false: one HTTPS call, no tools. Never judges or verifies.",
       "id": "Z",
       "label": "GLM",
       "wrapper": "glm",
-      "select": { "vendor": "zai", "tier": "frontier", "channel": "cli" }, "model": "glm-5.3",
+      "select": { "vendor": "zai", "tier": "frontier", "channel": "api" }, "model": "glm-5.3",
       "vendor": "zai",
       "effort": "high",
       "repoAccess": false,
       "enabled": true
     },
     {
-      "_comment": "Anthropic reviewer (Opus lineage), selected by the owner on 2026-10-15: sideline Fable and use Opus after the move to Claude Pro and the end of heavy estate work. Keep seat ID F for historical continuity. Opus is included on Pro; Fable requires usage credits. This deliberately shares a lineage with the Opus judge and synthesis roles, replacing the former different-lineage policy. The OpenAI judge-audit role remains the cross-vendor check. This is one Anthropic vendor vote, not an independent vote from the judge.",
+      "_comment": "Anthropic reviewer (Opus lineage), selected by the owner on 2026-10-15: sideline Fable and use Opus after the move to Claude Pro and the end of heavy estate work. Keep seat ID F for historical continuity. Opus is included on Pro; Fable requires usage credits. This deliberately shares a lineage with the Opus judge and synthesis roles, replacing the former different-lineage policy. The OpenAI judge-audit role remains the cross-vendor check. This is one Anthropic vendor vote, not an independent vote from the judge. SWITCHED BACK TO FABLE by the owner (\"Keep Fable for now\", 2026-11-20): `family: claude-fable`, so reviewer F is again a different lineage from the Opus judge and synthesis roles. Fable draws on usage credits; revert `family` to claude-opus when that stops being acceptable.",
       "id": "F",
-      "label": "Claude Opus",
+      "label": "Claude Fable",
       "wrapper": "claude",
-      "select": { "vendor": "anthropic", "tier": "frontier", "family": "claude-opus", "channel": "cli" }, "model": "claude-opus-5-5",
+      "select": { "vendor": "anthropic", "tier": "frontier", "family": "claude-fable", "channel": "cli" }, "model": "claude-fable-5-2",
       "vendor": "anthropic",
       "effort": "high",
       "repoAccess": true,
@@ -60,7 +60,7 @@
       "label": "GPT (Codex)",
       "wrapper": "codex",
       "fallbackWrapper": "openai",
-      "select": { "vendor": "openai", "tier": "frontier", "channel": "cli" }, "model": "gpt-6-astra",
+      "select": { "vendor": "openai", "tier": "frontier", "channel": "cli" }, "model": "gpt-6.2-astra",
       "vendor": "openai",
       "effort": "high",
       "repoAccess": true,
@@ -79,13 +79,13 @@
       "enabled": true
     },
     {
-      "_comment": "Google reviewer (Gemini). DOWNGRADED frontier -> workhorse 2026-10-13: Gemini 3.1 Pro (the last Google frontier model on agy) was withdrawn from agy -- absent from `agy models`, rejected by `agy --model`, and agy silently remapped its own default alias to Gemini 3.8 Flash -- which the owner confirmed on Google's side. The best Gemini agy now serves is the 3.8 Flash trio (registry workhorse), so this seat is a Flash-tier vote, not a frontier one: weigh its findings accordingly. RE-UPGRADE to `tier: frontier` IF agy offers a Gemini Pro-class model again (triage it in the registry first). Subscription-backed via Antigravity CLI (agy-review.ps1) on the user's paid Google plan. Diff-only (repo-blind): pass the key repo files via -ContextPath. Resolves against the registry's `antigravity` source, which is `agy models` -- a live authenticated roster, and a SEPARATE catalogue from the Gemini CLI one, using different ids for what may be the same weights. agy fuses reasoning effort into the selector (`-high`/`-low`), so the resolved id already carries it and agy-review.ps1 reads the effort back off the suffix rather than appending its own.",
+      "_comment": "Google reviewer (Gemini). Seated on the Neon family 2026-12-19 by the owner after one trial on a real review (run 20261219T013320Z): raised 2, accepted 2, both also found by other vendors, and it agreed with the panel on all 13 findings in round two. One run is thin evidence, so LOOK AGAIN after five full runs. RESEAT IF per-seat acceptance trails the lowest other seat across those runs, or agy withdraws the family. It replaces gemini-3.8-flash-high, which agy no longer serves; over its last 15 runs that seat raised 39, had 11 accepted and raised nothing in 6. The seat names the family because the registry keeps a withdrawn model routable until the owner retires it, so a bare workhorse constraint still resolves to the withdrawn one. The trial ran the -medium selector, and workhorse keeps the seat there; -high and -xhigh are registry frontier and were not trialled. Subscription-backed via Antigravity CLI (agy-review.ps1) on the user's paid Google plan. Diff-only (repo-blind): pass the key repo files via -ContextPath. Resolves against the registry's `antigravity` source, which is `agy models` -- a live authenticated roster, and a SEPARATE catalogue from the Gemini CLI one, using different ids for what may be the same weights. agy fuses reasoning effort into the selector (`-high`/`-low`), so the resolved id already carries it and agy-review.ps1 reads the effort back off the suffix rather than appending its own.",
       "id": "G",
-      "label": "Gemini (Flash)",
+      "label": "Gemini (Neon)",
       "wrapper": "agy",
-      "select": { "vendor": "google", "tier": "workhorse", "channel": "cli" }, "model": "gemini-3.8-flash-high",
+      "select": { "vendor": "google", "tier": "workhorse", "family": "gemini-4-neon", "channel": "cli" }, "model": "gemini-4-neon-medium",
       "vendor": "google",
-      "effort": "high",
+      "effort": "medium",
       "repoAccess": false,
       "enabled": true
     },
@@ -104,7 +104,7 @@
 
   "alternates": [
     {
-      "_comment": "Moonshot reviewer (Kimi), DISABLED 2026-10-12 for QUOTA, and the subscription was then CANCELLED the same day; it stays valid until 2026-11-10 and is deliberately left to interactive use only, so the panel must not draw its quota. Motivating observation, the owner, 2026-10-12: \"50% of my 5 hr usage used already in this session!!\" -- one ordinary working session consumed half the Kimi Plus 5-hour window, and panel runs draw on that same pool, so the seat could not be sustained alongside interactive use. The owner's words: \"I've cancelled my kimi sub ... I'll just use it interactively\" to spend the remaining quota. Moved here rather than deleted so kimi-review.ps1, its tests and the wrapper/noSandbox entries stay intact for a reinstatement. Removed from the judgeAudit and verifier pools too, so a vendor known to be gone is never drawn. Was subscription-backed via the Kimi Code CLI (Allegretto OAuth, no API fallback), already on the cheapest standard selector (workhorse; highspeed costs ~3x), repoAccess false because Kimi has no per-invocation read-only flag (model-routing-traps.md trap 5). RE-ENABLE IF: a Kimi subscription is renewed after 2026-11-10 AND its window can sustain a panel run beside interactive use; move this block back into `reviewers` and restore the pool entries from _reenablePoolEntry. minVendors stays 3.",
+      "_comment": "Moonshot reviewer (Kimi), DISABLED 2026-10-12 for QUOTA, and the subscription was then CANCELLED the same day; it stays valid until 2026-11-10 and is deliberately left to interactive use only, so the panel must not draw its quota. Motivating observation, the owner, 2026-10-12: \"50% of my 5 hr usage used already in this session!!\" -- one ordinary working session consumed half the Kimi Plus 5-hour window, and panel runs draw on that same pool, so the seat could not be sustained alongside interactive use. The owner's words: \"I've cancelled my kimi sub ... I'll just use it interactively\" to spend the remaining quota. Moved here rather than deleted so kimi-review.ps1, its tests and the wrapper/noSandbox entries stay intact for a reinstatement. Removed from the judgeAudit and verifier pools too, so a vendor known to be gone is never drawn. Was subscription-backed via the Kimi Code CLI (Allegretto OAuth, no API fallback), already on the cheapest standard selector (workhorse; highspeed costs ~3x), repoAccess false because Kimi has no per-invocation read-only flag (model-routing-traps.md trap 5). RE-ENABLE IF: a Kimi subscription is renewed after 2026-11-10 AND its window can sustain a panel run beside interactive use; move this block back into `reviewers` and restore the pool entries from _reenablePoolEntry. minVendors stays 3. 2026-11-20: the subscription has ended (owner: \"Moonshot sub has ended so Kimi is now API only\"); Moonshot reaches the panel only through API seat M.",
       "_reenablePoolEntry": "To reinstate: add this line to roles.judgeAudit.pool (first member) and roles.verifier.pool (second member, after claude): { \"wrapper\": \"kimi\", \"select\": { \"vendor\": \"moonshot\", \"tier\": \"workhorse\", \"channel\": \"cli\" }, \"model\": \"kimi-code/kimi-for-coding\", \"vendor\": \"moonshot\", \"repoAccess\": false }",
       "id": "K",
       "label": "Kimi (standard)",
@@ -128,7 +128,7 @@
       "enabled": false
     },
     {
-      "_comment": "Anthropic WORKHORSE, retired from the active panel 2026-09-18 when the xAI seat landed. It held the anthropic axis at workhorse to keep it decorrelated from the Opus judge -- but reviewer F's `family: claude-fable` constraint already makes reviewer==judge collapse unreachable, so that job was being done twice while this seat paid for it in Claude allowance. The vault corpus is what settled it: across 60 pooled-maps / 508 findings / 12 repos it was the LOWEST-yielding seat (73 findings, leading 2 of 12 repos) against Fable's 145 leading 9 of 12. Retiring it leaves exactly one seat per vendor. RE-ENABLE IF: a five-frontier panel starts converging -- this was the only workhorse reviewer, and a cheaper model trips over obvious defects that frontier models can reason past. The evidence that would show it is per-seat acceptance, which is NOT recorded today (aggregate-verdict.json keys on vendor, so B and F merged); wire that first, or the argument for bringing it back cannot be settled by observation either. Historical rationale above describes the pre-2026-10-15 Fable panel. The owner has since switched F to Opus and accepted its overlap with the judge.",
+      "_comment": "Anthropic WORKHORSE, retired from the active panel 2026-09-18 when the xAI seat landed. It held the anthropic axis at workhorse to keep it decorrelated from the Opus judge -- but reviewer F's `family: claude-fable` constraint already makes reviewer==judge collapse unreachable, so that job was being done twice while this seat paid for it in Claude allowance. The vault corpus is what settled it: across 60 pooled-maps / 508 findings / 12 repos it was the LOWEST-yielding seat (73 findings, leading 2 of 12 repos) against Fable's 145 leading 9 of 12. Retiring it leaves exactly one seat per vendor. RE-ENABLE IF: a five-frontier panel starts converging -- this was the only workhorse reviewer, and a cheaper model trips over obvious defects that frontier models can reason past. The evidence that would show it is per-seat acceptance, which is NOT recorded today (aggregate-verdict.json keys on vendor, so B and F merged); wire that first, or the argument for bringing it back cannot be settled by observation either. Historical rationale above describes the pre-2026-10-15 Fable panel. F was switched to Opus on 2026-10-15 and back to Fable on 2026-11-20, so the `family: claude-fable` lineage separation holds again.",
       "id": "B",
       "label": "Claude (workhorse)",
       "wrapper": "claude",
@@ -139,7 +139,7 @@
       "enabled": false
     },
     {
-      "_comment": "Legacy duplicate Opus reviewer seat, disabled. Since the owner decision on 2026-10-15, active seat F supplies the Opus reviewer while judge and synthesis also use Opus. Do not enable O alongside F: it would duplicate the Anthropic reviewer and would not add a vendor. The former prohibition on reviewer/judge lineage overlap was superseded by that owner decision.",
+      "_comment": "Legacy duplicate Opus reviewer seat, disabled. From 2026-10-15 to 2026-11-20 active seat F supplied the Opus reviewer; since 2026-11-20 F is Fable again, while judge and synthesis stay on Opus. Do not enable O alongside F: it would duplicate the Anthropic reviewer and would not add a vendor.",
       "id": "O",
       "label": "Claude Opus",
       "wrapper": "claude",
@@ -163,7 +163,7 @@
     "judgeAudit": {
       "effort": "high",
       "pool": [
-        { "wrapper": "codex", "select": { "vendor": "openai", "tier": "frontier", "channel": "cli" }, "model": "gpt-6-astra", "vendor": "openai", "repoAccess": true, "allowRepoCommands": true }
+        { "wrapper": "codex", "select": { "vendor": "openai", "tier": "frontier", "channel": "cli" }, "model": "gpt-6.2-astra", "vendor": "openai", "repoAccess": true, "allowRepoCommands": true }
       ]
     },
     "verifier": {
@@ -175,7 +175,7 @@
           "vendor": "anthropic",
           "repoAccess": true
         },
-        { "wrapper": "codex", "select": { "vendor": "openai", "tier": "frontier", "channel": "cli" }, "model": "gpt-6-astra", "vendor": "openai", "repoAccess": true, "allowRepoCommands": true }
+        { "wrapper": "codex", "select": { "vendor": "openai", "tier": "frontier", "channel": "cli" }, "model": "gpt-6.2-astra", "vendor": "openai", "repoAccess": true, "allowRepoCommands": true }
       ]
     },
     "synthesis": {

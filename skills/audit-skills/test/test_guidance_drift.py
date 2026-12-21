@@ -60,6 +60,12 @@ class CompareTests(unittest.TestCase):
         result = self.run_compare(noisy)
         self.assertEqual(result["status"], "current")
 
+    def test_assistant_navigation_before_article_keeps_guidance_and_drops_footer(self) -> None:
+        preamble = "> ## Documentation Index\n\n[Skip to main content](#content-area)\n\n"
+        navigation = "Assistant\n\nResponses are generated using AI and may contain mistakes.\n\n"
+        footer = '\n {"docsConfig":{"theme":"mint"}}\n {"page":{"slug":"example"}}\n'
+        self.assertEqual(drift.normalize(preamble + navigation + BODY + footer), preamble + BODY)
+
     def test_a_page_that_did_not_fetch_is_reported_not_skipped(self) -> None:
         fetched = self.all_pages(BODY)
         missing = drift.PAGES[2]["id"]

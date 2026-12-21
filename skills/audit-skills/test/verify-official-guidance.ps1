@@ -21,7 +21,7 @@ function Get-BriefViolations([string] $brief) {
     # The brief is hard-wrapped, so every multi-word needle allows a line break.
     $required = [ordered]@{
         '(?is)`description`.{0,80}1024'                        = 'description limit of 1024 characters'
-        '(?i)1536'                                             = 'Claude Code listing cap of 1536 characters (description + when_to_use)'
+        '1,?536'                                             = 'Claude Code listing cap of 1536 characters (description + when_to_use)'
         '(?i)without\s+summari[sz]ing\s+the\s+workflow'        = 'no workflow summary in the description'
         '(?i)one\s+level\s+deep'                               = 'references one level deep from SKILL.md'
         '(?is)over\s+100\s+lines.{0,80}contents'               = 'contents list on reference files over 100 lines'
@@ -47,6 +47,16 @@ if ($violations.Count) { throw "audit-brief.md: $($violations -join '; ')" }
 
 foreach ($needle in 'guidance_drift.py', 'guidance-drift.json', 'suspended_axes', 'guidance: ') {
     if ($skill -notmatch [regex]::Escape($needle)) { throw "SKILL.md Phase 0 is missing the guidance check: $needle" }
+}
+
+# The default is a fallback for a known unset value and the resolved value is a worker input.
+$phase0 = ($skill -split '<!-- routing: phase-1-per-skill-audit -->', 2)[0]
+$phase1 = ($skill -split '<!-- routing: phase-1-per-skill-audit -->', 2)[1]
+if ($phase0 -notmatch '(?s)effective `skillListingMaxDescChars`.*Use 1536 when the\s+setting is unset') {
+    throw 'Phase 0 must resolve the effective description cap and its unset default'
+}
+if ($phase1 -notmatch '(?s)Give each worker.*resolved description cap.*listing description is dropped') {
+    throw 'Phase 1 must pass the resolved description cap and dropped-description status to workers'
 }
 
 # PUBLIC MIRROR: the private copy ships an optional reach probe and asserts the reasons a

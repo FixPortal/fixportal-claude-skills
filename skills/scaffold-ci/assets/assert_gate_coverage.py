@@ -936,7 +936,7 @@ def literal_value(value):
 
 _DECIMAL_STRING = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 # The runner's ParseNumber knows only lowercase `0x` and `0o`. `0X10`, `0b11` and signed hex are NaN there, so the
-# comparison is False (issue #506 A13; ExpressionUtility.cs).
+# comparison is False (review item A13; ExpressionUtility.cs).
 _HEX_STRING = re.compile(r"0x[0-9a-fA-F]+")
 _OCTAL_STRING = re.compile(r"0o[0-7]+")
 # .NET's Double.TryParse (observed, InvariantCulture) accepts `NaN` and `Infinity` in any case with an optional sign, and
@@ -3299,7 +3299,7 @@ def is_unittest_command(command):
 
 
 def unittest_discover_without_start(command):
-    """True for `unittest discover` with no start directory: unittest then starts at `.` (issue #506 A3).
+    """True for `unittest discover` with no start directory: unittest then starts at `.` (review item A3).
     A start directory is `-s DIR`, `--start-directory DIR` (or `=DIR`) or the first positional argument."""
     if not is_unittest_command(command):
         return False
@@ -3463,7 +3463,7 @@ def has_python_interpreter(command, end):
     return not prints_instead_of_launching(command) and any(PYTHON_EXECUTABLE.fullmatch(earlier) for earlier in command[:end])
 
 
-# Modules `python -m <module>` runs that are tools, not a repository script (issue #506 A5).
+# Modules `python -m <module>` runs that are tools, not a repository script (review item A5).
 NON_REPOSITORY_MODULES = {
     "pip", "venv", "ensurepip", "build", "twine", "setuptools", "wheel", "pipx", "virtualenv", "black", "ruff",
     "mypy", "flake8", "isort", "pylint", "coverage", "tox", "nox", "http", "json", "zipfile", "tarfile",
@@ -3505,7 +3505,7 @@ class ScriptWords:
                 if text.lower().endswith(SCRIPT_EXTENSIONS + (".ts",)):
                     found.update(self.committed(joined, allow_outside))
                 continue
-            # A single-segment glob (`pytest test_*.py`) expands too, for a test runner's targets (issue #506 A9).
+            # A single-segment glob (`pytest test_*.py`) expands too, for a test runner's targets (review item A9).
             if any(char in text for char in "*?[") and ("/" in text or (testing and not text.startswith("-"))):
                 # `*` and `?` stay inside one path segment, as the shell reads them. A brace
                 # list is split at its comma into separate words, so `{...` widens to `*`.
@@ -3569,11 +3569,11 @@ class ScriptWords:
             parsed_commands = shell_commands(line)
             commands = parsed_commands or [words]
             # A shell token WORD splits (`python3 "scripts/quality checks.py"`, `python 'scripts/check,fast.py'`,
-            # `"scripts/check(quick).py"`) is a word too (code review; issue #506 A8).
+            # `"scripts/check(quick).py"`) is a word too (code review; review item A8).
             words = words + [token for command in commands for token in command if token not in words and token.strip()]
             # A runner by its basename too (`.venv/bin/pytest tests`), and a pytest run with no target
             # collects from the root (`pytest`, `python3 -m pytest -q`; consumer review, C1-F9). So does
-            # `python -m unittest discover` with no start directory (issue #506 A3).
+            # `python -m unittest discover` with no start directory (review item A3).
             root_run = runs_pytest_from_root(commands)
             discover_run = any(unittest_discover_without_start(command) for command in commands)
             if root_run or discover_run:
@@ -3582,7 +3582,7 @@ class ScriptWords:
             testing = pytest_line or bool(TEST_RUNNERS & set(words))
             # A discovery pattern (`-p 'test_*.py'`) narrows which files of a named directory run, and only
             # the targets of the command that supplies it: `pytest tests && echo 'release-*'` hands pytest
-            # no pattern (issue #506 A1). A pytest option's value (`--ignore-glob '*slow*'`) is not one
+            # no pattern (review item A1). A pytest option's value (`--ignore-glob '*slow*'`) is not one
             # (code review). A word no runner command owns is unfiltered: that only widens.
             option_values = pytest_option_values(commands)
             patterns_by_word = {}
@@ -3627,7 +3627,7 @@ class ScriptWords:
             # The implicit `.` belongs to every runner that supplied it; one without a pattern leaves it unfiltered.
             patterns_by_word["."] = [] if not runner_patterns or any(not own for own in runner_patterns) else sorted({p for own in runner_patterns for p in own})
             for index, word in enumerate(words):
-                # A pytest node id names its module before the `::` (issue #506 A2).
+                # A pytest node id names its module before the `::` (review item A2).
                 target = word.split("::")[0] if pytest_line and "::" in word and not word.startswith("-") else word
                 hits = self.named(target, bases, testing and not word.startswith("-"), patterns_by_word.get(word, []))
                 if word == "-m" and index + 1 < len(words):
@@ -3655,7 +3655,7 @@ class ScriptWords:
                 # A path glob may expand to a script from a directory a `cd` moved to (`cd ci && node --test checks/*`).
                 glob = "/" in word and any(char in word for char in "*?[")
                 # A recognised pytest or unittest invocation counts even when its target resolves to nothing from
-                # here (`cd app` then `pytest tests`): the paths after a `cd` are unknown (issue #506 A4).
+                # here (`cd app` then `pytest tests`): the paths after a `cd` are unknown (review item A4).
                 runner_word = word == "unittest" or posixpath.basename(word) in ("pytest", "py.test")
                 refers = refers or bool(hits) or glob or runner_word or word in PACKAGE_MANAGERS or word.lower().endswith(SCRIPT_EXTENSIONS + (".ts",))
                 # (package-manager and `python -m` handling follows the word loop, per parsed command.) A package-manager
@@ -3670,7 +3670,7 @@ class ScriptWords:
                 for position, token in enumerate(command):
                     if token == "-m" and position + 1 < len(command):
                         # A literal `python -m <module>` may run a repository module even when it does not resolve from
-                        # here (`cd qa && python3 -m quality`), so it is script-bearing (issue #506 A5). Well-known tool
+                        # here (`cd qa && python3 -m quality`), so it is script-bearing (review item A5). Well-known tool
                         # modules are not, and `-m` outside a Python command (`git commit -m`) is not a module at all.
                         module = command[position + 1]
                         if (has_python_interpreter(command, position)
@@ -3696,7 +3696,7 @@ class ScriptWords:
         return refers
 
     def package_scripts(self, words, bases, found, job_id, seen, flags=()):
-        # `working-directory: ./web` is the package at `web` (issue #506 A6).
+        # `working-directory: ./web` is the package at `web` (review item A6).
         bases = ["" if posixpath.normpath(base) == "." else posixpath.normpath(base) if base else "" for base in bases]
         elsewhere = any(word in NPM_ELSEWHERE for word in words)
         if elsewhere:
@@ -3738,7 +3738,7 @@ class ScriptWords:
                 continue
             chosen = list(scripts) if names is None else list(names)
             if chosen == ["restart"] and not isinstance(scripts.get("restart"), str):
-                # npm restart with no restart script runs stop then start, still inside prerestart/postrestart (issue #506 A11).
+                # npm restart with no restart script runs stop then start, still inside prerestart/postrestart (review item A11).
                 chosen = ["restart", "stop", "start"]
             for name in (chosen if names is None else [hook for name in chosen for hook in ("pre" + name, name, "post" + name)]):
                 if isinstance(scripts.get(name), str) and (package, name) not in seen:
@@ -3987,7 +3987,7 @@ def step_runs_unconditionally(condition):
 
 
 # GATE_STEP_IF_EXEMPT entry -> the workflows in which it exempted a runtime `if:`. An entry is `<job>/<step id>`
-# with no workflow, so directory mode refuses one that is doing that in more than one file (issue #506 A14).
+# with no workflow, so directory mode refuses one that is doing that in more than one file (review item A14).
 IF_EXEMPT_WORKFLOWS = {}
 
 
@@ -4026,7 +4026,7 @@ def assert_feeder_steps(workflow_path, lines, jobs, feeders, step_exempt, used_e
         # data, and its sibling `if:` was refused as a step condition (code review; cf. C1-F7).
         # Its `run` and `uses` keys are read from the step MAPPING, never by a line match: an action
         # input named `run` under `with:` placed before `uses:` was taken for the step's own key, and the
-        # step's real `if:` was never read (issue #506 A12).
+        # step's real `if:` was never read (review item A12).
         steps = mapping_get(job_node(document, feeder), "steps")
         executable_keys = {}
         if isinstance(steps, yaml.SequenceNode):
@@ -4156,7 +4156,7 @@ def check_file(workflow_path, gate_job, exempt, conditional_exempt, *, on_empty=
     The same holds for a stale GATE_STEP_EXEMPT entry. `step_usage` is directory mode's
     (used entries, feeder job ids) pair, shared by every file and judged once after the
     loop: judged per file, `build/lint` used by ci.yml's `build` read as stale in a
-    release.yml whose own `build` has no tolerated step (code review; issue #429). Without it
+    release.yml whose own `build` has no tolerated step (code review). Without it
     (file mode) the file is judged on its own.
 
     READ AS utf-8-sig. A plain utf-8 read leaves a leading BOM in the first character,

@@ -361,7 +361,7 @@ if ($gemini -notmatch 'NewGuid\(\).*paused|paused\.\$PID.*NewGuid' -or
 # This drift is silent end to end: aggregate-and-emit.ps1 keys $byReviewer by vendor and
 # passes the key through as -Reviewer, a missing vendor fails parameter binding in the
 # subprocess, and that caller only Write-Warnings on a non-zero exit -- so the run
-# succeeds and the vendor's raised/accepted counts are lost for good. Caught on PR #194,
+# succeeds and the vendor's raised/accepted counts are lost for good. Caught in review,
 # where seat R (xai) was added while the ValidateSet still listed four vendors.
 # Anchored to the DECLARATION preceding `$Reviewer`, not to any mention of the vendor
 # name: this file and the script both name every vendor in prose, so a substring search

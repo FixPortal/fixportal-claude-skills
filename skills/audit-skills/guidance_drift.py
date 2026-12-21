@@ -13,6 +13,7 @@ grades from the live page text: that would make two runs over unchanged skills d
 import argparse
 import difflib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -35,15 +36,22 @@ SCRAPE_TIMEOUT_S = 300
 # Axes whose rules come from these pages. Axes 3-5 come from house instructions.
 GOVERNED_AXES = ["reach", "impl"]
 
-# Site chrome firecrawl prints after the article. Observed 2026-10-03: two uncached scrapes
-# of the best-practices page differed only in a breadcrumb printed after the first marker.
-CHROME_MARKERS = ("Was this page helpful?", "Assistant")
+# Mintlify can emit an Assistant panel after the skip link, before the article.
+# Other capture variants put the Assistant panel or feedback prompt after the article.
+ASSISTANT_NAV = re.compile(
+    r"^(\[Skip to main content\]\([^\n]+\)\n\n)"
+    r"Assistant\n\nResponses are generated using AI and may contain mistakes\.\n\n",
+    re.MULTILINE,
+)
+FOOTER_MARKERS = ("Was this page helpful?", "Assistant")
 
 
 def normalize(text: str) -> str:
+    text = ASSISTANT_NAV.sub(r"\1", text.replace("\r\n", "\n"), count=1)
     lines = []
-    for line in text.replace("\r\n", "\n").split("\n"):
-        if line.strip() in CHROME_MARKERS:
+    for line in text.split("\n"):
+        content = line.strip()
+        if content in FOOTER_MARKERS or content.startswith('{"docsConfig":'):
             break
         lines.append(line.rstrip())
     while lines and not lines[-1]:

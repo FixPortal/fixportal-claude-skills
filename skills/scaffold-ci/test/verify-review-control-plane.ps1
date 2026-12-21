@@ -576,7 +576,7 @@ if ($protectedBody -notmatch '(?m)^        shell: bash\s*$' -or $protectedBody -
 if ([regex]::Matches($protectedBody, 'for required in ').Count -ne 2 -or [regex]::Matches($guard, 'for required in ').Count -ne 2) {
     throw "both required-HIGH loops must live in the 'Policy-controlled paths must remain HIGH' step and nowhere else"
 }
-$requiredPaths =@([regex]::Matches($requiredLoop.Groups['paths'].Value, '\.github/[^\s\\]+|\.claude/[^\s\\]+|\.coderabbit\.yaml') | ForEach-Object Value)
+$requiredPaths = @([regex]::Matches($requiredLoop.Groups['paths'].Value, '\.github/[^\s\\]+|\.claude/[^\s\\]+|\.coderabbit\.yaml') | ForEach-Object Value)
 foreach ($path in $requiredPaths) {
     if ($policy.high -notcontains $path) { throw "the example policy omits guard-required HIGH path: $path" }
 }
@@ -611,6 +611,36 @@ else {
             @{ Name = 'auto-review off with no labels list';    Yaml = "reviews:`n  auto_review:`n    enabled: false`n"; Code = 1 }
             @{ Name = 'labels is not a list';                   Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels: review-high`n"; Code = 1 }
             @{ Name = 'an unparseable file';                    Yaml = "reviews: [`n"; Code = 1 }
+            # CodeRabbit lets a `!` entry override the positive match, so these trigger nothing.
+            @{ Name = 'review-high negated';                    Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels: [`"review-high`", `"!review-high`"]`n"; Code = 1 }
+            # ANY exclusion fails. A HIGH PR that also carries an excluded label
+            # (wip, a glob match, another case) is never reviewed, and the guard cannot see PR labels.
+            @{ Name = 'negated glob also excludes';             Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels: [`"review-high`", `"!review-*`"]`n"; Code = 1; Match = "exclusion" }
+            @{ Name = 'negate-everything glob also excludes';   Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels: [`"review-high`", `"!*`"]`n"; Code = 1; Match = "exclusion" }
+            @{ Name = 'negation in another case also excludes'; Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels: [`"review-high`", `"!Review-High`"]`n"; Code = 1; Match = "exclusion" }
+            @{ Name = 'unrelated negation also excludes';       Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels: [`"review-high`", `"!wip`"]`n"; Code = 1; Match = "'!wip'" }
+            # A bare `labels:` parses as null, and CodeRabbit's published schema
+            # (coderabbit.ai/integrations/schema.v2.json) types `labels` as an array with no null branch,
+            # so a PRESENT null fails in every mode. An omitted key is the only "no filter".
+            @{ Name = 'auto-review on, labels null';            Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels:`n"; Code = 1; Match = 'not a list' }
+            @{ Name = 'auto-review unset, labels null';         Yaml = "reviews:`n  auto_review:`n    labels: ~`n"; Code = 1; Match = 'not a list' }
+            @{ Name = 'auto-review off, labels null';           Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels:`n"; Code = 1; Match = 'not a list' }
+            # A present but non-mapping block cannot be verified, so it fails.
+            @{ Name = 'auto_review is not a mapping';           Yaml = "reviews:`n  auto_review: []`n"; Code = 1; Match = 'not a mapping' }
+            @{ Name = 'reviews is not a mapping';               Yaml = "reviews: [auto_review]`n"; Code = 1; Match = 'not a mapping' }
+            # Present but null is still not a mapping; only an omitted key means defaults (code review).
+            @{ Name = 'reviews is null';                        Yaml = "reviews:`n"; Code = 1; Match = 'not a mapping' }
+            @{ Name = 'auto_review is null';                    Yaml = "reviews:`n  auto_review:`n"; Code = 1; Match = 'not a mapping' }
+            @{ Name = 'reviews without auto_review';            Yaml = "reviews:`n  profile: chill`n"; Code = 0 }
+            # CodeRabbit applies the labels filter with auto-review ON too (docs.coderabbit.ai/pr-reviews/when-reviews-run:
+            # "A positive label means at least one must be present. A `!` label means none may be present."),
+            # so the guard checks the filters in both modes (code review).
+            @{ Name = 'auto-review on, review-high excluded';   Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels: [`"!review-high`"]`n"; Code = 1 }
+            @{ Name = 'auto-review unset, review-high excluded'; Yaml = "reviews:`n  auto_review:`n    labels: [`"!review-high`"]`n"; Code = 1 }
+            @{ Name = 'auto-review on, restrictive positive list'; Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels: [`"review-ready`"]`n"; Code = 1 }
+            @{ Name = 'auto-review on, labels is not a list';   Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels: review-ready`n"; Code = 1 }
+            @{ Name = 'auto-review on, positive list with review-high'; Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels: [`"review-high`", `"review-ready`"]`n"; Code = 0 }
+            @{ Name = 'auto-review on, unrelated exclusion only'; Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels: [`"!wip`"]`n"; Code = 1; Match = "'!wip'" }
         )
         foreach ($case in $labelCases) {
             [IO.File]::WriteAllText((Join-Path $labelRoot '.coderabbit.yaml'), $case.Yaml, [Text.UTF8Encoding]::new($false))
@@ -618,6 +648,9 @@ else {
             try { $labelOut = & $labelPy 'step.py' 2>&1 | Out-String; $labelExit = $LASTEXITCODE } finally { Pop-Location }
             if ($labelExit -ne $case.Code) { throw "CodeRabbit label step: $($case.Name) must exit $($case.Code); got ${labelExit}:`n$labelOut" }
             if ($case.Code -eq 1 -and $labelOut -notmatch '::error file=\.coderabbit\.yaml') { throw "CodeRabbit label step: $($case.Name) must raise an annotated error:`n$labelOut" }
+            if ($case.Match -and -not $labelOut.Contains($case.Match)) { throw "CodeRabbit label step: $($case.Name) must say '$($case.Match)':`n$labelOut" }
+            # Turning auto-review on does not lift a label filter, so the recovery says to repair the filters.
+            if ($case.Code -eq 1 -and $labelOut -match 'turn auto-review on') { throw "CodeRabbit label step: $($case.Name) recommends turning auto-review on, which does not lift a label filter:`n$labelOut" }
         }
         # -Force: on Linux a dotfile counts as hidden and Remove-Item refuses it without it.
         Remove-Item -LiteralPath (Join-Path $labelRoot '.coderabbit.yaml') -Force

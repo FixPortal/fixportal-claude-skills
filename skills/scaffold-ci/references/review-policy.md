@@ -103,26 +103,36 @@ allowlist is the only thing that catches a *new* third-party dependency, but def
 with any short list fails most repos in this estate, and a gate that reddens on adoption gets
 reverted rather than fixed.
 
-**Opt-in: an isolated, offline PyYAML.** The canonical guard runs the checker on the
-runner image's system `python3`, which carries PyYAML — keep that as the default, and never
-add `actions/setup-python` (its tool-cache interpreter has no PyYAML). A repo that wants the
-parser pinned and independent of the runner image can vendor
-the wheel under `.github/vendor` and replace the hygiene step with:
+**The guard runs the checker on the runner image's system `python3`, which carries
+PyYAML.** Never add `actions/setup-python` (its tool-cache interpreter has no PyYAML), and do
+not swap in a private interpreter: a vendored-PyYAML virtual environment replaces the
+canonical `run: python3 .github/scripts/assert_workflow_hygiene.py` line, so the drift sweep
+reports the guard as drifted and `audit-ci` finds no hygiene step to run. This page used to
+offer that as an opt-in, while the checker refused it, and the one consuming repository
+that took it dropped it again. A guard may still ADD steps: a sanctioned local
+superset (every canonical line kept, the copy's hash recorded in
+`.github/canonical-assets.json`) passes both the sweep and `audit-ci`.
 
-```yaml
-      - name: Create workflow parser environment
-        run: python3 -m venv "$RUNNER_TEMP/review-parser"
-      - name: Install pinned workflow parser
-        run: '"$RUNNER_TEMP/review-parser/bin/python" -m pip install --disable-pip-version-check --no-index --no-deps --find-links=.github/vendor PyYAML==6.0.3'
-      - name: Workflows must be hygienic (no target-context trigger, no write-all, actions pinned)
-        env:
-          PRIVILEGED_TRIGGER_NO_CHECKOUT: review-tier.yml
-        run: '"$RUNNER_TEMP/review-parser/bin/python" .github/scripts/assert_workflow_hygiene.py'
+**Running the checker locally.** It refuses `pull_request_target` unless the workflow is
+named in `PRIVILEGED_TRIGGER_NO_CHECKOUT`, and the guard sets that for `review-tier.yml`. Run
+bare, it therefore fails on `review-tier.yml`. Pass the guard's value, from the repository root:
+
+```bash
+PRIVILEGED_TRIGGER_NO_CHECKOUT=review-tier.yml python3 .github/scripts/assert_workflow_hygiene.py
 ```
 
-`--no-index` keeps the install offline (no PyPI at guard time). This is a deliberate
-divergence from canonical: the asset drift gate will report it, so record it in the repo's
-manifest, and expect `audit-ci`'s byte comparison to flag the guard as adapted.
+That is the guard's own input, not a weakening: the checker still fails an exempted workflow
+that checks out code. `ci-workflow.md` has a recipe that runs any checker with its step's env.
+
+**Repository-specific checks go in an extension, never in the checker.**
+`assert_workflow_hygiene.py` ships verbatim, so a pasted-in check makes the copy diverge
+forever (one consuming repository carried 560 such lines before it moved them out). Put them in
+`.github/scripts/workflow_hygiene_extension.py` instead, defining `repository_violations()`
+(returns `(file, message)` pairs) and/or `workflow_violations(path, document)` (returns
+messages for one parsed workflow). The checker loads it only after its own checks are decided,
+so an extension can add failures but cannot clear one, and an extension that fails to load,
+raises or exits makes the run exit 2. The guard requires the file HIGH when it is tracked, so
+list it in `.claude/review-policy.json` in the same PR that adds it.
 
 The HIGH-list loops sit in their own step, `Policy-controlled paths must remain HIGH`
 (`shell: bash`, `set -euo pipefail`), so a consumer's contract checker can pin that step's
@@ -165,12 +175,14 @@ instead of every PR getting identical ceremony:
 - **CodeRabbit** meters reviews **per developer identity across every repo**, rolling 7-day
   window, degrading from 30 reviews/7d with no bypass once degraded. A review spent on a
   zero-risk PR is taken from the pool available to the next migration.
-- **Gitar** publishes no review quota — manual `Gitar review` always works. Only its
-  *automatic* processing is rationed, against seat headroom per billing period.
+- **Gitar** limits manual reviews per PR author per month. At the limit it replies "Monthly PR
+  review limit reached for this author" with a reset date instead of reviewing (observed
+  2026-12-20). Its *automatic* processing is rationed separately, against seat headroom per
+  billing period.
 
-So Gitar is the routine reviewer and CodeRabbit is reserved for HIGH-risk changes. The
-`pr-review-gate.sh` / `pr-review-watch.sh` hooks enforce this; they read the tier from the
-repo's committed policy file.
+Gitar is the less scarce of the two, so it is the routine reviewer and CodeRabbit is reserved
+for HIGH-risk changes. The `pr-review-gate.sh` / `pr-review-watch.sh` hooks enforce this; they
+read the tier from the repo's committed policy file.
 
 ### `.claude/review-policy.json`
 

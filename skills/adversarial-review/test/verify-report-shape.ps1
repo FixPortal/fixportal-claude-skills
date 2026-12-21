@@ -344,7 +344,7 @@ try {
     if ($missingTipResult -match 'reviewed-paths entry matches no tracked files') { throw "a missing tip must not also report its reviewed-paths as unmatched`n$missingTipResult" }
     Remove-OwnedTempTree -Path $missingTipCoverage
     # X1: a remediated record dated on/after 2026-11-02 must list its merged fix commits;
-    # an earlier record is grandfathered. Listing the reviewed tip is not a fix (CodeRabbit, PR #426),
+    # an earlier record is grandfathered. Listing the reviewed tip is not a fix (code review),
     # and the presence rule needs no -RepoPath, so a vault sweep enforces it too.
     'fixed' | Set-Content (Join-Path $repo 'src/Fix.cs')
     & git -C $repo add src/Fix.cs
@@ -365,13 +365,13 @@ try {
         if ($failed -ne $case.Fail -or (-not $case.Fail -and $LASTEXITCODE -ne 0)) { throw "remediation-commits rule ($($case.Name)): expected fail=$($case.Fail), got exit $LASTEXITCODE`n$out" }
         Remove-OwnedTempTree -Path $run
     }
-    # ...and a post-cutover record cannot skip it by omitting scope-kind (CodeRabbit, PR #426).
+    # ...and a post-cutover record cannot skip it by omitting scope-kind (code review).
     $noScope = New-CoverageRun 'remediation-no-scope' @('---', 'project: fixture', 'date: 2026-11-02', 'disposition: remediated', "remediation-tip: $fixSha", '---')
     $noScopeResult = & pwsh -NoProfile -File $validator -Path $noScope 2>&1 | Out-String
     if ($LASTEXITCODE -eq 0 -or $noScopeResult -notmatch 'requires remediation-commits') { throw "a post-cutover remediated record without scope-kind skipped the remediation-commits rule`n$noScopeResult" }
     Remove-OwnedTempTree -Path $noScope
     # A missing or malformed date falls back to the run id, so it cannot dodge the rule; a malformed
-    # SHA is refused before the scope-kind exit (CodeRabbit, PR #426).
+    # SHA is refused before the scope-kind exit (code review).
     foreach ($case in @(
             @{ Name = '20261102T000000Z'; Lines = @(); Fail = $true; Needle = 'requires remediation-commits' }
             @{ Name = '20261102T000001Z'; Lines = @('date: 2026/11/02'); Fail = $true; Needle = 'requires remediation-commits' }

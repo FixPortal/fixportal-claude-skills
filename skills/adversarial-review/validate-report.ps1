@@ -278,12 +278,12 @@ foreach ($index in $indexes) {
     # reintroduce the whole-file match, and with it the divergence this file has now had twice.
     $fm = Read-Frontmatter $indexText
     # The closure step records the merged fix commits, so review-digest can subtract them from
-    # drift even across a later history reset (owner decision, PR #425 X1). Runs dated before the
+    # drift even across a later history reset (owner decision X1). Runs dated before the
     # rule are grandfathered, as the verdict rules below are. Frontmatter-only, so it runs before
     # both the legacy-schema exit and the -RepoPath guard: a vault sweep enforces it too, and a
-    # post-cutover record cannot skip it by omitting scope-kind (CodeRabbit, PR #426).
+    # post-cutover record cannot skip it by omitting scope-kind (code review).
     # A missing or malformed date falls back to the run folder's id, and with neither the record is
-    # held to the rule: it cannot prove it predates the cutover (CodeRabbit, PR #426).
+    # held to the rule: it cannot prove it predates the cutover (code review).
     $closureDate = [datetime]::MinValue
     if (-not [datetime]::TryParseExact("$(Get-Scalar $fm 'date')", 'yyyy-MM-dd', [cultureinfo]::InvariantCulture, 'None', [ref]$closureDate) -and
         -not ((Split-Path -Leaf (Split-Path -Parent $index.FullName)) -match '^(\d{8})T\d{6}Z' -and
@@ -295,7 +295,7 @@ foreach ($index in $indexes) {
         $violations += [pscustomobject]@{ File = $index.FullName; Line = 1; Rule = 'coverage-schema'; Message = 'remediated review dated on/after 2026-11-02 requires remediation-commits (the merged fix SHAs)'; Text = '' }
     }
     # Format needs no checkout, so a post-cutover record is checked here: exiting below (no scope-kind,
-    # scope-kind: document, no -RepoPath) must not pass it with an unusable list (CodeRabbit, PR #426).
+    # scope-kind: document, no -RepoPath) must not pass it with an unusable list (code review).
     # Earlier legacy records keep their prose lists (for example a 2026-06-24 run); the scoped check below still reads them.
     $commitsCheckedEarly = $closureDate -ge [datetime]'2026-11-02'
     foreach ($sha in @($remediationCommits | Where-Object { $commitsCheckedEarly })) {
@@ -457,7 +457,7 @@ foreach ($index in $indexes) {
             } else {
                 & git -C $RepoPath merge-base --is-ancestor $sha HEAD 2>$null
                 if ($LASTEXITCODE -ne 0) { $violations += [pscustomobject]@{ File = $index.FullName; Line = 1; Rule = 'coverage-schema'; Message = "remediation commit is not on RepoPath HEAD history: $sha"; Text = '' } }
-                # The reviewed tip, or anything before it, is the state that was reviewed, not a fix to it (CodeRabbit, PR #426).
+                # The reviewed tip, or anything before it, is the state that was reviewed, not a fix to it (code review).
                 if ($tipExists) {
                     & git -C $RepoPath merge-base --is-ancestor $sha $tipSha 2>$null
                     if ($LASTEXITCODE -eq 0) { $violations += [pscustomobject]@{ File = $index.FullName; Line = 1; Rule = 'coverage-schema'; Message = "remediation commit is not after the reviewed tip: $sha"; Text = '' } }
@@ -533,7 +533,7 @@ $verificationCutover = [datetime]'2026-10-05'
 # The verdict rules (a Verification paragraph must hold a verdict, never PENDING; a [contested]
 # bullet or row needs its own verdict) landed 2026-11-02 and are grandfathered the same way:
 # measured that day, they turned 115 checks red across 16 run folders written before them, which
-# would block every remediation write-back to those folders (owner decision, PR #425 XM6/XM7).
+# would block every remediation write-back to those folders (owner decision XM6/XM7).
 # Refuted if: a vault sweep reports contested-without-block or verification-without-verdict on a
 # run dated before this cutover.
 $verdictRulesCutover = [datetime]'2026-11-02'

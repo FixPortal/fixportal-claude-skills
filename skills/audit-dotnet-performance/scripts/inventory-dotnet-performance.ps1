@@ -171,7 +171,7 @@ $markerPatterns = [ordered]@{ DbContext = '\bDbContext\b'; HttpClient = '\bHttpC
 # same evidentiary state as a truncated enumeration - so it clears the same flag.
 # `$sourceScanComplete` was set only by the directory walk, so an oversized or unreadable
 # source file left the inventory claiming a complete marker scan over content it never
-# opened, and "no DbContext found" then read as proven absence. (CodeRabbit, PR #135.)
+# opened, and "no DbContext found" then read as proven absence. (code review.)
 :markerScan foreach ($file in $sourceFiles) {
     if ($file.Length -gt $maxSourceBytes) { $warnings.Add("Source file exceeds $maxSourceBytes bytes and was skipped: '$([IO.Path]::GetRelativePath($resolved, $file.FullName))'."); $sourceScanComplete = $false; continue }
     try { $lines = @(Get-Content -LiteralPath $file.FullName) }

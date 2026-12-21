@@ -50,6 +50,32 @@ if ($prettierRow.Count -ne 1 -or $prettierRow[0] -notmatch '(?i)confirm[^|]*`for
     throw 'the Prettier common-mistakes row must tell the reader to confirm the format script is prettier --check .'
 }
 
+# 2026-11-29 canonical round: each line pins a doc statement a consumer or audit-ci acts on.
+$reviewPolicy = Get-Content (Join-Path $root 'references' 'review-policy.md') -Raw
+$guard = Get-Content (Join-Path $root 'assets' 'review-policy-guard.yml') -Raw
+$syncScript = Get-Content (Join-Path $root 'scripts' 'sync-canonical-asset-manifest.ps1') -Raw
+# C1: the first-party pin table names every first-party action the estate pins.
+if ($ci -notmatch '(?m)^\| `actions/download-artifact` \| `v8` \|$') { throw 'the pin table lacks actions/download-artifact v8' }
+# C2: a private repository's ancestry fetch is authenticated through step-scoped GIT_CONFIG_*.
+if ($ci -notmatch [regex]::Escape('export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="$auth_header"')) { throw 'the ancestry snippet has no auth story for a private repository' }
+# Both ancestry snippets keep the literal lines audit-ci reads.
+foreach ($line in 'set -euo pipefail', 'git fetch --no-tags origin main', 'if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then', 'exit 1', 'fi') {
+    if (@([regex]::Matches($ci, '(?m)^\s+' + [regex]::Escape($line) + '\r?$')).Count -lt 2) { throw "an ancestry snippet lost the literal line audit-ci reads: $line" }
+}
+# B8: a tag-only ancestry step in a gated job is named in GATE_STEP_IF_EXEMPT.
+if ($ci -notmatch '(?s)id: tag-ancestry.*`<job>/tag-ancestry`.*GATE_STEP_IF_EXEMPT') { throw 'the ancestry snippet does not say a tag-only step needs a GATE_STEP_IF_EXEMPT entry' }
+# B8: the MTP rule says what audit-ci does with an MTP repository.
+if ($ci -notmatch '"test": \{ "runner": "Microsoft\.Testing\.Platform" \}' -or $ci -notmatch 'MtpJobsWithoutPerTestCeiling') { throw 'ci-workflow.md does not say how audit-ci treats an MTP repository' }
+# C3: the guard is never re-pointed at a private interpreter, which audit-ci cannot recognise.
+if ($reviewPolicy -match 'review-parser') { throw 'review-policy.md still offers the vendored-PyYAML guard variant audit-ci refuses' }
+# C4: the documented local invocation uses the guard's own exemption value.
+$guardExempt = [regex]::Match($guard, '(?m)^\s+PRIVILEGED_TRIGGER_NO_CHECKOUT:\s*(\S+)\s*$').Groups[1].Value
+if (-not $guardExempt -or $reviewPolicy -notmatch [regex]::Escape("PRIVILEGED_TRIGGER_NO_CHECKOUT=$guardExempt python3 .github/scripts/assert_workflow_hygiene.py")) { throw 'review-policy.md does not document the local hygiene invocation with the guard value' }
+# C5: JS/TS mutation lanes have a rule, capped like the .NET lane.
+if ($mutation -notmatch '(?s)### StrykerJS \(JS/TS\) lanes.*`timeout-minutes: 30`.*stryker\.conf\.json.*--mutate') { throw 'mutation.md has no StrykerJS rule with config, shard and cap' }
+# C6: the manifest stamp is the checkout HEAD, and both the script and the reference say so.
+if ($syncScript -notmatch 'NOT the last commit that touched the asset' -or $ci -notmatch 'not the last commit\s+that touched each asset') { throw 'the manifest commit stamp is not described the same way in the script and ci-workflow.md' }
+
 # The checker reads workflow structure through PyYAML, like assert_workflow_hygiene.py, so the
 # dependency must be declared where the skill describes the job, and a missing PyYAML must fail
 # loudly instead of falling back to a weaker line scan.

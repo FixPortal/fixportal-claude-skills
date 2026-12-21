@@ -431,6 +431,20 @@ try {
     RunIndex 'casecollide' '20260101T000000Z' @('date: 2026-01-01', 'scope-kind: repository', "target: $empty..$ccA")
     RunIndex 'casecollide' '20260102T000000Z' @('date: 2026-01-02', 'scope-kind: repository', "target: $ccA..$ccB")
 
+    # A verbatim copy of a canonical asset is reviewed in its source repository. A re-sync of one is
+    # neither drift nor new source in the repository that carries it; a locally edited one still is.
+    $canonSource = NewRepo $root 'canon-source'
+    $null = Invoke-FixtureGit $canonSource @('remote', 'add', 'origin', 'https://example.invalid/Acme/canon.git')
+    $null = Commit $canonSource 'assets/check.py' 'canonical v1'
+    $null = Commit $canonSource 'assets/check.py' 'canonical v2'
+    $null = Commit $canonSource 'assets/extra.py' 'canonical extra'
+    $copyRepos = Join-Path $root 'copy-repos'
+    $copies = NewRepo $copyRepos 'copies'
+    $copyManifest = @{ schema = 1; canonical = @{ repository = 'Acme/canon' }; assets = @('check.py', 'extra.py', 'own.py' | ForEach-Object { @{ path = ".github/scripts/$_"; sha256 = 'unused'; verbatim = $true } }) } | ConvertTo-Json -Depth 4
+    $copyTip = CommitFilesAt $copies @{ '.github/scripts/check.py' = 'canonical v1'; 'src/App.cs' = 'app'; '.github/canonical-assets.json' = $copyManifest } 'adopt canonical assets' '2026-01-01'
+    $null = CommitFilesAt $copies @{ '.github/scripts/check.py' = 'canonical v2'; '.github/scripts/extra.py' = 'canonical extra'; '.github/scripts/own.py' = 'local edit' } 're-sync canonical assets' '2026-01-05'
+    RunIndex 'copies' '20260102T000000Z' @('date: 2026-01-02', 'scope-kind: repository', "target: $empty..$copyTip")
+
     $data = Join-Path $root 'data.json'
     # Scope comes from an estate file, so its paths, vault root and exemptions are all exercised.
     $estateFile = Join-Path $root 'estate.json'
@@ -515,6 +529,15 @@ try {
         $ccNewer = @($cc.reviewCoverage | Where-Object date -EQ '2026-01-02')[0]
         Check ($ccOlder.files -eq 1 -and $ccNewer.files -eq 1 -and @($cc.uncovered.files).Count -eq 0) "X6: paths that differ only by case keep their own owners: older $($ccOlder.files), newer $($ccNewer.files), uncovered $(@($cc.uncovered.files) -join ',')"
     } elseif ($null -ne $caseExit) { Check $false "collector failed on the case fixtures: exit $caseExit" }
+
+    $copyData = Join-Path $root 'copy-data.json'
+    $copyExit = Invoke-CollectorBounded @('-Path', $copyRepos, '-VaultRoot', $vault, '-OutFile', $copyData, '-CanonicalRepo', $canonSource)
+    if ($copyExit -eq 0) {
+        $cp = @(Get-Content -LiteralPath $copyData -Raw | ConvertFrom-Json)[0]
+        Check ((@($cp.canonicalCopies) -join ',') -eq '.github/scripts/check.py,.github/scripts/extra.py') "verbatim canonical copies are listed, a locally edited one is not: $(@($cp.canonicalCopies) -join ',')"
+        Check (@(@($cp.reviewCoverage)[0].changedFiles) -notcontains '.github/scripts/check.py' -and $cp.git.sinceReviewFiles -eq 0) "a re-synced canonical copy is not drift: $(ConvertTo-Json @($cp.reviewCoverage)[0].changedFiles -Compress)"
+        Check ((@($cp.newSource) -join ',') -eq '.github/scripts/own.py' -and $cp.queue -eq 'new-source' -and $cp.score -eq 1) "a new canonical copy is not new source, a locally edited asset is: $(@($cp.newSource) -join ','), queue $($cp.queue), score $($cp.score)"
+    } else { Check $false "collector failed on the canonical-copy fixture: exit $copyExit" }
 
     # CX07: a scan path that is not a folder stops the collector with that reason.
     $missingOut = @(& pwsh -NoProfile -File (Join-Path $skill 'collect.ps1') -Path (Join-Path $root 'no-such-folder') -VaultRoot $vault -OutFile (Join-Path $root 'missing.json') 2>&1)

@@ -5,9 +5,10 @@
 - [`mutation.yml` (Stryker.NET) — a SEPARATE workflow](#mutationyml-strykernet--a-separate-workflow)
 - [Weekly cadence policy](#weekly-cadence-policy)
 - [Scope MTP mutation lanes structurally](#scope-mtp-mutation-lanes-structurally)
+- [StrykerJS (JS/TS) lanes](#strykerjs-jsts-lanes)
 
 
-Read this reference whenever Stryker.NET or `mutation.yml` is in scope.
+Read this reference whenever Stryker.NET, StrykerJS or `mutation.yml` is in scope.
 
 ## `mutation.yml` (Stryker.NET) — a SEPARATE workflow
 
@@ -157,3 +158,27 @@ runners coexist. Confirm before defaulting to `mtp`: if the test project has no
 `OutputType=Exe` (i.e. it runs purely as a VSTest library), either add it or fall back to
 `test-runner: vstest`. *(Verified on your-repo 2026-05-29: adding `OutputType=Exe`
 flipped Stryker to mtp with `dotnet test` still green.)*
+
+### StrykerJS (JS/TS) lanes
+
+A JS/TS repository runs StrykerJS under the same workflow rules: a separate `mutation.yml`,
+`workflow_dispatch` plus one staggered weekly schedule, `timeout-minutes: 30` on every job,
+and no `continue-on-error`. Three estate frontend repositories run it. Three rules are specific to it:
+
+- **Config lives beside the package it mutates**: `stryker.conf.json` in the workspace
+  package root (`packages/<name>/stryker.conf.json` in a workspace repository), with
+  `testRunner: vitest`, a `mutate` list that excludes test, spec and declaration files with
+  `!` globs, and `thresholds.break: null`, so the score never fails the run. A run that
+  produces no report is still a failure: upload the report with `if-no-files-found: error`.
+- **Shard by directory when one run cannot fit 30 minutes.** Do not raise the cap. A matrix
+  leg per source directory, each passing its globs to Stryker's `--mutate` with the config's
+  own `!` exclusions appended, keeps a shard from mutating test files. One consuming frontend
+  is the worked example: one unsharded run took 42 to 57 minutes, and three shards
+  (`components`, `data`, `pages-root`) ran in 11.8, 12.2 and 7.2 minutes (dispatch run
+  46275256984). Its `scripts/assert-stryker-compat.test.mjs` fails if a source directory
+  belongs to no shard; carry an equivalent check, because a directory missing from every
+  shard reads as a smaller, cleaner score.
+- **No .NET support files.** `summarize-stryker.ps1`, `stryker-config.json` and the tool
+  manifest are Stryker.NET's. StrykerJS writes its own HTML and JSON reports. `audit-ci`'s
+  measured cost check is .NET-only, so for a repository whose required CI lane has no .NET
+  job it reports the cost as `NOT_MEASURED`, not as missing evidence.

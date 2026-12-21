@@ -107,7 +107,12 @@ param(
     [int] $RoundTimeoutSeconds = 2700,
     # Proceed with a tree-to-tree target on a dirty working tree, recording the omitted
     # paths instead of stopping. Deliberate scope decision, never a default.
-    [switch] $AllowDirty
+    [switch] $AllowDirty,
+    # Verbatim copies of canonical assets (canonical-copies.ps1) are left out of the diff: they
+    # are reviewed once, in their source repository. This switch reviews them here anyway.
+    [switch] $IncludeCanonicalCopies,
+    # The canonical checkout canonical-copies.ps1 compares against. Defaults to its own repository.
+    [string] $CanonicalRepo
 )
 
 $ErrorActionPreference = 'Stop'
@@ -486,6 +491,10 @@ $resolvedTargetIdentity = $null
 # status.json and the judge packet so "reviewed" never silently means "reviewed except
 # for whatever was uncommitted at the time".
 $dirtyPaths = @()
+# Verbatim canonical copies left out of the diff, and the pathspec every diff of this run uses:
+# the caller's, plus an exclusion for each copy.
+$canonicalCopies = @()
+$scopeSpec = $Pathspec
 $baseDiffArgs = $null   # ref + context args WITHOUT pathspec; stored for compact-diff regeneration
 if ($Target -match '^\d+$') {
     if ($Pathspec) { Die 'PR targets do not support pathspecs; review the PR as-is or use an explicit git ref/range with -Pathspec.' 2 }
@@ -595,7 +604,21 @@ else {
         $resolvedTargetIdentity = "branch:$base..$((& git -C $RepoPath rev-parse HEAD).Trim())"
     }
 
-    $diffArgs = if ($Pathspec) { $baseDiffArgs + @('--') + $Pathspec } else { $baseDiffArgs }
+    # A host carrying the driver without the helper excludes nothing.
+    if (-not $IncludeCanonicalCopies -and (Test-Path -LiteralPath (Join-Path $scriptDir 'canonical-copies.ps1'))) {
+        # A tree-to-tree target is judged at the commit it ends on; any other target reads the
+        # working tree, where an uncommitted edit to a copy puts it back in review.
+        $copyArgs = @{ RepoPath = $RepoPath }
+        if ($isAudit) { $copyArgs.Commit = 'HEAD' }
+        elseif ($isTreeToTree) { $copyArgs.Commit = @($targetRevisions | Where-Object { $_ -notmatch '^\^' })[0] }
+        if ($CanonicalRepo) { $copyArgs.CanonicalRepo = $CanonicalRepo }
+        $canonicalCopies = @(& (Join-Path $scriptDir 'canonical-copies.ps1') @copyArgs)
+        if ($canonicalCopies.Count) {
+            Write-Host "Leaving $($canonicalCopies.Count) verbatim canonical cop$(if ($canonicalCopies.Count -eq 1) { 'y' } else { 'ies' }) out of the diff (reviewed in their source repository): $($canonicalCopies -join ', ')"
+            $scopeSpec = @(if ($Pathspec) { $Pathspec } else { '.' }) + @($canonicalCopies | ForEach-Object { ":(exclude,top,literal)$_" })
+        }
+    }
+    $diffArgs = if ($scopeSpec) { $baseDiffArgs + @('--') + $scopeSpec } else { $baseDiffArgs }
     $raw = (& git -C $RepoPath diff @diffArgs 2>$null)
     if ($LASTEXITCODE -ne 0) { Die "git diff failed:`n$raw" }
 }
@@ -620,7 +643,10 @@ if (-not $isPR -and -not $isTreeToTree) {
 }
 
 $diffIdentityText = @($raw) -join "`n"
-if ([string]::IsNullOrWhiteSpace($diffIdentityText)) { Die 'The resolved diff is empty — nothing to review.' 3 }
+if ([string]::IsNullOrWhiteSpace($diffIdentityText)) {
+    if ($canonicalCopies.Count) { Die "The resolved diff is empty — nothing to review here. Every changed file in scope is a verbatim canonical copy, reviewed in its source repository: $($canonicalCopies -join ', '). Pass -IncludeCanonicalCopies to review them in this repository anyway." 3 }
+    Die 'The resolved diff is empty — nothing to review.' 3
+}
 $diffSha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($diffIdentityText))).ToLowerInvariant()
 
 # --- Working-tree snapshot identity (§4) --------------------------------
@@ -638,7 +664,7 @@ $workingTreePatchFile = $null
 $workingTreeSha256 = $null
 if (-not $isPR -and -not $isTreeToTree) {
     $wtArgs = @('--binary', '-U6', 'HEAD')
-    if ($Pathspec) { $wtArgs += @('--') + $Pathspec }
+    if ($scopeSpec) { $wtArgs += @('--') + $scopeSpec }
     $wtRaw = (& git -C $RepoPath diff @wtArgs 2>$null)
     if ($LASTEXITCODE -ne 0) { Die "git diff HEAD failed; cannot establish the working-tree delta:`n$wtRaw" }
     $wtText = @($wtRaw) -join "`n"
@@ -717,7 +743,7 @@ if ($estTokens -gt $tokenGate) {
     }
     elseif ($baseDiffArgs) {
         $compactArgs = @('-U4') + $baseDiffArgs[1..($baseDiffArgs.Count - 1)]
-        if ($Pathspec) { $compactArgs += @('--') + $Pathspec }
+        if ($scopeSpec) { $compactArgs += @('--') + $scopeSpec }
         $compactRaw = (& git -C $RepoPath diff @compactArgs 2>$null)
         if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($compactRaw)) {
             $compactDiffFile = Join-Path $WorkDir 'review-diff-compact.txt'
@@ -1035,7 +1061,7 @@ function Invoke-Round([string] $phaseLabel, [string] $startPattern, [bool] $with
     # meant a REAL timeout fell through to the branch below and was reported as "N
     # non-terminating error(s) ... none of them a timeout", while the warning that names
     # the reviewers which never reported never fired - the one message this block exists
-    # to produce. (CodeRabbit, PR #135.)
+    # to produce. (code review.)
     $realTimeouts = @($timeoutErrors | Where-Object {
         $_.FullyQualifiedErrorId -match '(?i)timeout|PSTaskException' -or
         $_.Exception.Message -match '(?i)\btimed? ?out\b'
@@ -1226,7 +1252,7 @@ foreach ($res in $p1ok) {
     # a finding, and `-match` is case-insensitive and needs only the prefix. The reviewer
     # still counted as participating and pooled-map.json got no entry for it, so the whole
     # contribution vanished with nothing but a "0 findings" line to show for it. Silent
-    # evidence loss in the one direction this pooler exists to prevent. (CodeRabbit, #135.)
+    # evidence loss in the one direction this pooler exists to prevent. (code review.)
     $headingIndices = @(Get-ReviewHeadingLineNumbers -Lines $lines -Pattern $script:FindingHeading)
     $headings = @($headingIndices | ForEach-Object { $lines[$_] })
     $noFindingsHeadings = @($headings | Where-Object { $_ -match $script:NoFindingsHeading })
@@ -1501,6 +1527,9 @@ if ($dirtyPaths.Count -gt 0) {
     $omission = if ($isTreeToTree) { 'excluded by this tree-to-tree target' } else { 'untracked and omitted from this working-tree-inclusive target' }
     [void]$packet.AppendLine("NOT REVIEWED — $($dirtyPaths.Count) uncommitted path(s) $($omission): $(($dirtyPaths | Select-Object -First 30) -join ', ')")
 }
+if ($canonicalCopies.Count -gt 0) {
+    [void]$packet.AppendLine("NOT REVIEWED HERE — $($canonicalCopies.Count) verbatim canonical cop$(if ($canonicalCopies.Count -eq 1) { 'y' } else { 'ies' }), reviewed in the source repository: $($canonicalCopies -join ', ')")
+}
 [void]$packet.AppendLine("Reviewers (Phase 1): $(($p1ok.Label) -join ', ')")
 [void]$packet.AppendLine()
 [void]$packet.AppendLine('Adjudicate with `briefs/phase3-adjudicate.txt` (copied here as `phase3-brief.txt`).')
@@ -1574,6 +1603,7 @@ $status = [ordered]@{
     target          = $Target
     audit           = $isAudit
     uncommittedExcluded = $dirtyPaths
+    canonicalCopiesExcluded = $canonicalCopies
     workingTreePatch    = $workingTreePatchFile
     workingTreeSha256   = $workingTreeSha256
     preflightEvidence   = $preflightFile

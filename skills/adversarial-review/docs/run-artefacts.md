@@ -62,6 +62,14 @@ When there are no findings, Phase 2 is skipped and its counts inherit Phase 1.
 enabled IDs skipped because their UTC `expiresAt` cutoff passed. Expired seats
 require neither model resolution nor preflight. The cutoff controls routing,
 not subscription billing or account entitlement.
+`canonicalCopiesExcluded` lists the files `run-review.ps1` left out of the diff because
+`canonical-copies.ps1` proved each a verbatim copy of a canonical asset: listed
+`verbatim: true` in the repository's `.github/canonical-assets.json` and byte-identical to
+a blob on the canonical default branch. A copy is reviewed once, in its source
+repository; list these paths under `excluded-paths` in `_index.md`. A locally edited
+asset is not a copy and stays in the diff. The run exits 3 when nothing else is in scope,
+and `-IncludeCanonicalCopies` reviews the copies here anyway. With the helper script
+absent nothing is excluded.
 `skippedSupplementalReviewers` lists unexpired supplemental IDs without successful
 preflight. These seats are omitted from both rounds and named in the judge packet.
 `phase2Abstentions` lists, per participating Phase-2 reviewer, the pooled F-ids it

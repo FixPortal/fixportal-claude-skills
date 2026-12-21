@@ -107,7 +107,7 @@ function Test-VersionAtLeast {
         # single-element unroll.) The consequence is the silent-suppression direction the
         # comment above promises to avoid: `1.2.3.Final` split to @(1,2,3,$null), the
         # comparison read the missing segment as 0, and a PR bumping to `1.2.3` counted as
-        # coverage for an advisory requiring `1.2.3.Final`. (CodeRabbit, PR #135.)
+        # coverage for an advisory requiring `1.2.3.Final`. (code review.)
         if ($parts.Count -eq 0 -or @($parts | Where-Object { $null -eq $_ }).Count -gt 0) { return $null }
         [pscustomobject]@{ Parts = $parts; Prerelease = $pre }
     }
@@ -375,7 +375,7 @@ function ConvertTo-Utc {
 # noise is what gets a check switched off.
 #
 # Returns $null when the query could not be read at all, and an array (possibly empty)
-# when it genuinely was. Raised in review of PR #59, whose stated cause was wrong -- the
+# when it genuinely was. Raised in code review, whose stated cause was wrong -- the
 # `--author app/dependabot` filter does work, verified as 224 PRs total against 71
 # filtered on example-app, with non-Dependabot authors excluded -- but the
 # uncovered path it pointed at was real.
@@ -569,7 +569,7 @@ foreach ($slug in $repos) {
     $script:examined += $alerts.Count
 
     # A repo-level fact, so it is reported once per repo below rather than repeated on
-    # every finding row (raised in review of PR #59). It stays on the object for the
+    # every finding row (raised in code review). It stays on the object for the
     # -Json consumer, where a row is the natural unit.
     $secState = Get-SecurityUpdateState -Slug $slug
     $secClassification = Get-SecurityUpdateClassification -State $secState

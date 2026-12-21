@@ -60,16 +60,22 @@ Grade the frontmatter against the official pages:
   hyphen, no `--`, equal to the directory name, and no `anthropic` or `claude`.
   A violation is Broken: the skill fails to load or upload.
 - `description`: 1–1024 characters, no XML tags (Broken over the limit).
-  `description` plus `when_to_use` over 1536 characters is truncated in the
-  Claude Code listing (Reliability); the key use case belongs in the first sentence.
+  Claude Code defaults to a 1,536-character cap for the combined `description`
+  and `when_to_use`, configurable through `skillListingMaxDescChars`. Grade
+  truncation at the cap supplied by Phase 0 as Reliability. If the cap is
+  unknown, require observed truncation in the session listing. Put the key use
+  case in the first sentence.
 - Frontmatter keys: a key Claude Code does not recognise is silently ignored, so
   a near-miss spelling (`whenToUse`, `disableModelInvocation`) is Reliability — its text
   never takes effect. `owner: <your-org>` is outside the spec's six fields but is
   the house ownership marker and an intended local exception: never a finding.
   Other non-spec keys are context only, since no owned skill is uploaded to
   claude.ai, where the upload rejects them.
-- If the main thread reports this skill's description as dropped from the Claude
-  Code listing, that outranks every wording finding: record it as Reliability.
+- Claude Code also has a listing-wide budget. It defaults to 1% of the model's
+  context window and is configurable through `skillListingBudgetFraction` or
+  `SLASH_COMMAND_TOOL_CHAR_BUDGET`. Overflow drops descriptions starting with
+  the least-invoked skills. If the main thread observes an unintended dropped
+  description, grade it Reliability ahead of wording issues.
 
 Note any trigger phrases that look likely to collide with another skill in the
 inventory you were given (the main thread confirms overlaps in synthesis — you

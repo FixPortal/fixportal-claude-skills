@@ -6,7 +6,7 @@
   Every fixture below is the real body shape captured from example-org/example-app
   in August 2026, so the matcher is exercised on the exact bug it exists to catch
   (nanoid alert #4, open four days, no PR) and on the false-positive shape that would
-  make the whole check noise (brace-expansion, genuinely covered by PR #196).
+  make the whole check noise (brace-expansion, genuinely covered by an open Dependabot PR).
 
   Offline and deterministic on purpose: a test that hit the live API would change
   verdict as PRs merge, and would pass or fail for reasons unrelated to the matcher.
@@ -100,7 +100,7 @@ function Assert-Match {
 
 foreach ($fn in $missingFunctions) { bad "required production function exists: $fn" }
 
-# --- real fixture: single-dep PR #196 ---------------------------------------
+# --- real fixture: single-dep PR ---------------------------------------
 # Verbatim first line of the real body, plus the commit list that follows it.
 $single = @'
 Bumps [brace-expansion](https://github.com/juliangruber/brace-expansion) from 5.0.8 to 5.0.9.
@@ -113,7 +113,7 @@ Bumps [brace-expansion](https://github.com/juliangruber/brace-expansion) from 5.
 '@
 
 Assert-Match -Body $single -Pkg 'brace-expansion' -Expected $true `
-    -Label 'real single-dep body matches its own package (PR #196)'
+    -Label 'real single-dep body matches its own package (single-dep PR)'
 
 # --- destination version is part of coverage --------------------------------
 # The motivating case, one version short. Matching on package, ecosystem and directory
@@ -147,7 +147,7 @@ Assert-Match -Body 'Bumps [nanoid](https://github.com/ai/nanoid) from 1.2.3-rc.1
     -Pkg 'nanoid' -FirstPatchedVersion '1.2.3-rc.3' -Expected $true `
     -Label 'a higher prerelease clears a lower prerelease floor'
 
-# --- real fixture: grouped PR #212 ------------------------------------------
+# --- real fixture: grouped PR ------------------------------------------
 # Verbatim from the real body. The branch for this PR is
 # dependabot/npm_and_yarn/web/npm-minor-and-patch-eff5aeb2ab and names NO package,
 # which is why matching reads the body and not the branch.
@@ -162,12 +162,12 @@ Updates `typescript-eslint` from 8.65.0 to 8.66.0
 '@
 
 Assert-Match -Body $grouped -Pkg '@azure/msal-browser' -Expected $true `
-    -Label 'grouped body matches a scoped package (PR #212)'
+    -Label 'grouped body matches a scoped package (grouped PR)'
 Assert-Match -Body $grouped -Pkg 'swr' -Expected $true `
     -Label 'grouped body matches an unscoped package'
 
 # THE REGRESSION THAT DEFINES THE SKILL. nanoid alert #4 was open for four days while
-# PR #212 was the only open npm PR for /web. If the matcher counts #212 as covering
+# The grouped PR was the only open npm PR for /web. If the matcher counts it as covering
 # nanoid, the sweep reports the repo clean and reproduces the exact silent miss.
 Assert-Match -Body $grouped -Pkg 'nanoid' -Expected $false `
     -Label 'grouped body does NOT cover nanoid (the 2026-08-08 silent miss)'
@@ -321,7 +321,7 @@ Assert-Match -Body $caseVariantGrouped -Pkg 'nanoid' -HeadRefName $webBranch `
 # real findings. The live run could not have exposed it either: the estate currently has
 # zero open alerts, so nothing was ever compared.
 #
-# Raised in review of PR #59. Its stated cause was wrong -- `--author app/dependabot`
+# Raised in code review. Its stated cause was wrong -- `--author app/dependabot`
 # does filter correctly (224 PRs total vs 71 filtered on example-app, with
 # non-Dependabot authors excluded) -- but the uncovered code path was real.
 function Assert-PrList {
@@ -363,7 +363,7 @@ else { bad 'a readable empty result enumerates as zero PRs' }
 
 # --- Get-Prop: the safe accessor --------------------------------------------
 # Load-bearing defensive code on every alert field, so a regression here would blind
-# the tool to malformed payloads silently. Raised in review of PR #59.
+# the tool to malformed payloads silently. Raised in code review.
 #
 # Fixtures come from ConvertFrom-Json rather than hand-built hashtables, because that
 # is the only shape it is ever given -- Get-Prop reads PSObject.Properties, which does

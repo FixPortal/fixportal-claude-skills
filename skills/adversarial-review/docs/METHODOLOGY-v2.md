@@ -50,7 +50,7 @@ V2 addresses two structural weaknesses in the v1 panel:
 
 | id | vendor | registry constraint | wrapper (fallback) | billing route | repoAccess |
 |----|--------|---------------------|--------------------|---------------|------------|
-| Z  | zai | `frontier`, channel `cli` | `glm` (isolated Claude Code on the GLM Coding Plan) | coding plan | no (no tools, no repo) |
+| Z  | zai | `frontier`, channel `api` | `glm` | metered API | no (one HTTPS call, no tools) |
 | F  | anthropic | `frontier`, family `claude-opus` | `claude` | subscription | yes (read-only plan mode) |
 | X  | openai | `frontier`, channel `cli` | `codex` (`openai` API as the declared fallback) | subscription, API on fallback | yes (sandbox read-only) |
 | D  | deepseek | `frontier`, channel `api` | `deepseek` | metered API | no (one HTTPS call, no tools) |
@@ -97,8 +97,8 @@ price.
   run, and why adding a seat is an owner decision with a stated way back out.
 - **Two of six finders are repo-aware** — F (Claude, hard read-only plan mode) and
   X (Codex, hard read-only sandbox). The other four are repo-blind, for different
-  reasons: D and M are single API calls with every input inlined and no tools; Z runs a
-  tool-less isolated CLI; G is diff-only. Blind seats are fed the key files via
+  reasons: Z, D and M are single API calls with every input inlined and no tools; G is
+  diff-only. Blind seats are fed the key files via
   `-ContextPath`. For the CLI wrappers that have no per-invocation read-only mode
   (the retired Kimi and Grok ones, listed in `noSandboxWrappers`) blindness is a
   **write-isolation** constraint, not a claim they are untrusted with the source:
@@ -128,12 +128,11 @@ price.
 reviewer's wrapper as: **try `wrapper` (the subscription-backed CLI); on non-zero exit
 (CLI missing, not logged in, subscription lapsed) fall back to `fallbackWrapper` (the API
 path) and mark the run degraded-to-API for that vendor.** Only OpenAI carries a
-fallback today (`codex` → `openai`). Google runs through Antigravity (`agy`) with none,
-and the GLM seat has none by construction (its credential and isolation are the point).
+fallback today (`codex` → `openai`). Google runs through Antigravity (`agy`) with none.
 
-Two seats are metered by design and have no subscription path to fall back from:
-DeepSeek and Moonshot are API-only seats, each with a DPAPI-held credential on the
-Windows host and a funded account balance. For them an exhausted balance is an outage.
+Three seats are metered by design and have no subscription path to fall back from:
+GLM, DeepSeek and Moonshot are API-only seats, each with a DPAPI-held credential on the
+Windows host and a funded account balance or token bundle. For them an exhausted balance is an outage.
 An outage found at pre-flight stops the run, because the seat counts; one that happens
 mid-run drops the seat from the phase's counts (marked unavailable, unpooled), and the
 run continues only while `minVendors` is still met. Anthropic runs in-process under
@@ -161,7 +160,7 @@ parallel round, not inside it.
 Read-only and hermetic, by whatever the wrapper's tool allows: `codex exec
 --sandbox read-only`; `claude --permission-mode plan`; for the API wrappers, a single
 request with every input inlined. Repo access, when granted, is read-only
-(`-RepoPath`). The two metered-API wrappers check that the response's own model field
+(`-RepoPath`). The three metered-API wrappers check that the response's own model field
 equals the id they asked for, so a silent substitution fails loudly instead of being
 scored as the seat's vote.
 
@@ -170,10 +169,9 @@ scored as the seat's vote.
 Subscription-backed calls are flat-rate, so **real per-token cost is ~0**. Telemetry
 therefore reports **putative cost** (the v1 treatment for Claude), computed from
 best-effort token counts extracted from each CLI's JSON output
-(`codex exec --json`, `claude -p --output-format json`). The two metered API seats
+(`codex exec --json`, `claude -p --output-format json`). The three metered API seats
 report a usage sidecar with `billingRoute: api`, priced at the registry list rate, which
-is an upper bound because cache discounts are not modelled; the coding-plan seat
-reports tokens with the cost left unknown. V2 added registry-backed pricing and an
+is an upper bound because cache and bundle discounts are not modelled. V2 added registry-backed pricing and an
 explicit unknown-cost state because unavailable pricing and zero marginal subscription
 spend are different facts. The live lookup and rendering policy sits in `SKILL.md`
 beside the emission rules. Collectors recorded zero tokens when a CLI exposed no usage
