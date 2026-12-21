@@ -882,6 +882,12 @@ jobs:
             "#!/usr/bin/env bash`nset -euo pipefail`nset -e HEAD HEAD # note`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
             "#!/usr/bin/env bash`nset -euo pipefail`nset -e HEAD HEAD`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
             "#!/usr/bin/env bash`nset -euo pipefail`nshift`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`nif shift; then :; fi`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`n! shift`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`nX=1 shift`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`neval 'set -- HEAD HEAD'`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`nsource ./lib.sh`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`n. ./lib.sh`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
             "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  shift`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    return 1`n  fi`n}`ncheck `"`$@`"`n")) {
         [IO.File]::WriteAllText($releaseScript, $rebound)
         Assert-ContractFails "An ancestry script that rebinds its positional parameters was accepted (code review): $($rebound -replace "`n", ' | ')" 'never runs git merge-base --is-ancestor fail-closed'

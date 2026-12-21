@@ -368,7 +368,8 @@ $ancestryScripts = [Collections.Generic.List[string]]::new()
 #   - merge-base operands that resolve to the tagged commit and the fetched mainline: the
 #     call's `"$GITHUB_SHA"` (or peeled) and `FETCH_HEAD` arguments, by position, through
 #     single-assignment variables and `git rev-parse "<x>^{commit}"`, or those two directly,
-#     with no `shift` or `set` argument list anywhere to rebind those positions;
+#     with no `shift` or `set` argument list anywhere to rebind those positions, and no `eval`,
+#     `source` or `.` running commands this reader does not see;
 #   - either a bare top-level `git merge-base --is-ancestor A B` line, or an
 #     `if ! git merge-base --is-ancestor A B; then` block whose body fails: `exit N` or
 #     `exit "$v"` with a non-zero literal, `false`, or `return N` inside a function. A block
@@ -401,9 +402,10 @@ function Test-AncestryScriptBody([string] $text, [string] $callArguments) {
     if (@($lines | Where-Object { $_ -match 'merge-base --is-ancestor' -and $_ -match '\|\|' }).Count) { return $false }
     # `shift` or `set` with arguments rebinds $1, $2, ... and the call positions below would no
     # longer describe them, so any rebinding is refused rather than modelled.
-    $commandStart = '(?:^|[;&|({]|\b(?:then|do|else|eval|builtin|command))\s*'
+    $commandStart = '(?:^|[;&|({!]|\b(?:if|elif|then|else|while|until|do|time|builtin|command))\s*(?:[A-Za-z_]\w*=\S*\s+)*'
     foreach ($line in $lines) {
-        if ($line -match "${commandStart}shift\b") { return $false }
+        # `eval`, `source` and `.` run commands that are not on the line, a `set --` included.
+        if ($line -match "${commandStart}(?:shift\b|(?:eval|source|\.)\s)") { return $false }
         foreach ($set in [regex]::Matches($line, "${commandStart}set\b(?<args>[^;&|)]*)")) {
             $optionArgument = $false
             foreach ($word in @(Get-ShellWords $set.Groups['args'].Value)) {

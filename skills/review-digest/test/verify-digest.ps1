@@ -438,6 +438,9 @@ try {
     $null = Commit $canonSource 'assets/check.py' 'canonical v1'
     $null = Commit $canonSource 'assets/check.py' 'canonical v2'
     $null = Commit $canonSource 'assets/extra.py' 'canonical extra'
+    # A copy is proven only against the canonical checkout's origin/HEAD.
+    $null = Invoke-FixtureGit $canonSource @('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    $null = Invoke-FixtureGit $canonSource @('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
     $copyRepos = Join-Path $root 'copy-repos'
     $copies = NewRepo $copyRepos 'copies'
     $copyManifest = @{ schema = 1; canonical = @{ repository = 'Acme/canon' }; assets = @('check.py', 'extra.py', 'own.py' | ForEach-Object { @{ path = ".github/scripts/$_"; sha256 = 'unused'; verbatim = $true } }) } | ConvertTo-Json -Depth 4

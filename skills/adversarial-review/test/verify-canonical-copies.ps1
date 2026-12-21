@@ -68,6 +68,8 @@ try {
     Write-File $canon 'assets/check.py' "print('unmerged')`n"
     Commit-All $canon 'unmerged work'
     $null = Invoke-Git $canon @('switch', '-q', '-')
+    $null = Invoke-Git $canon @('update-ref', 'refs/remotes/origin/main', 'main')
+    $null = Invoke-Git $canon @('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
 
     # A consumer: a stale copy, a locally edited copy, a non-verbatim template, a copy of the
     # unmerged version, and a file of its own.
@@ -92,22 +94,19 @@ try {
     Assert-Copies 'the committed tree is unaffected by that edit' (Get-Copies $consumer @('-Commit', 'HEAD', '-CanonicalRepo', $canon)) @('.github/scripts/check.py')
     $null = Invoke-Git $consumer @('checkout', '-q', '--', '.github/scripts/check.py')
 
-    # The fixture has no origin/HEAD. The default branch is then main or master, never whatever
-    # the canonical checkout has checked out: here a branch whose content never merged.
+    # Only origin/HEAD is canonical: not the branch the checkout sits on, and not a local main
+    # holding a commit that was never pushed.
     $null = Invoke-Git $canon @('switch', '-q', 'unmerged')
-    Assert-Copies 'a canonical checkout left on an unmerged branch still proves against main' `
+    Assert-Copies 'a canonical checkout left on an unmerged branch still proves against origin/HEAD' `
         (Get-Copies $consumer @('-Commit', 'HEAD', '-CanonicalRepo', $canon)) @('.github/scripts/check.py')
-    $null = Invoke-Git $canon @('branch', '-m', 'main', 'trunk')
-    Assert-Copies 'with no origin/HEAD, main or master no branch is provably canonical' `
-        (Get-Copies $consumer @('-Commit', 'HEAD', '-CanonicalRepo', $canon)) @()
-    $null = Invoke-Git $canon @('update-ref', 'refs/remotes/origin/trunk', 'trunk')
-    $null = Invoke-Git $canon @('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
-    Assert-Copies 'origin/HEAD names the default branch' `
+    $null = Invoke-Git $canon @('switch', '-q', 'main')
+    $null = Invoke-Git $canon @('merge', '-q', '--ff-only', 'unmerged')
+    Assert-Copies 'an unpushed commit on local main is not canonical' `
         (Get-Copies $consumer @('-Commit', 'HEAD', '-CanonicalRepo', $canon)) @('.github/scripts/check.py')
     $null = Invoke-Git $canon @('symbolic-ref', '--delete', 'refs/remotes/origin/HEAD')
-    $null = Invoke-Git $canon @('update-ref', '-d', 'refs/remotes/origin/trunk')
-    $null = Invoke-Git $canon @('branch', '-m', 'trunk', 'main')
-    $null = Invoke-Git $canon @('switch', '-q', 'main')
+    Assert-Copies 'with no origin/HEAD a local main proves nothing' `
+        (Get-Copies $consumer @('-Commit', 'HEAD', '-CanonicalRepo', $canon)) @()
+    $null = Invoke-Git $canon @('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
 
     # The canonical repository reviews its own assets: nothing is a copy there.
     Write-File $canon '.github/scripts/check.py' "print('v2')`n"

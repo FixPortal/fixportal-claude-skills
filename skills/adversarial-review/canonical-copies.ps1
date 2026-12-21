@@ -11,9 +11,9 @@
     A path is printed only when all of these hold:
       - the repository's .github/canonical-assets.json lists it with `verbatim: true`;
       - its content is byte-identical to a blob reachable from the canonical repository's default
-        branch (any version: a stale copy is still nothing but canonical content). The default
-        branch is origin/HEAD, else a local main, else a local master; with none of them nothing
-        is a copy;
+        branch (any version: a stale copy is still nothing but canonical content). That branch is
+        origin/HEAD only: a local main can hold commits that never reached the remote. With no
+        origin/HEAD nothing is a copy (`git remote set-head origin --auto` restores it);
       - the canonical checkout's origin is the repository that manifest names;
       - the repository under review is not that canonical repository.
     Anything else prints nothing, so a locally edited asset, a missing canonical checkout or a
@@ -60,10 +60,9 @@ if (-not $CanonicalRepo) {
 if (-not $CanonicalRepo -or (Get-OriginSlug $CanonicalRepo) -ine $source) { return }
 if ((Get-OriginSlug $RepoPath) -ieq $source) { return }
 
-# Never HEAD: the checkout may sit on a branch whose content never merged.
-$defaultBranch = @('refs/remotes/origin/HEAD', 'refs/heads/main', 'refs/heads/master') |
-    Where-Object { & git -C $CanonicalRepo rev-parse --verify --quiet $_ 2>$null } | Select-Object -First 1
-if (-not $defaultBranch) { return }
+# Never HEAD or a local branch: either may hold content that never merged.
+$defaultBranch = 'refs/remotes/origin/HEAD'
+if (-not (& git -C $CanonicalRepo rev-parse --verify --quiet $defaultBranch 2>$null)) { return }
 $canonical = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($line in @(& git -C $CanonicalRepo rev-list --objects $defaultBranch 2>$null)) { [void]$canonical.Add(($line -split ' ', 2)[0]) }
 
