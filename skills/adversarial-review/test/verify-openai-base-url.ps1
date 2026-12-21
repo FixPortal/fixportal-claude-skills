@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 
 $skillDir = Split-Path $PSScriptRoot -Parent
 $wrapper = Join-Path $skillDir 'openai-review.ps1'
+. (Join-Path $PSScriptRoot 'fixtures' 'loopback-endpoint.ps1')
 $root = Join-Path ([IO.Path]::GetTempPath()) ('openai-base-url-test-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root -Force | Out-Null
 $saved = @{ key = $env:OPENAI_API_KEY; url = $env:OPENAI_BASE_URL; obsKey = $env:OBSERVATORY_API_KEY }
@@ -30,7 +31,26 @@ try {
     if ($source -notmatch '-Uri "\$openAiBaseUrl/chat/completions"') {
         throw 'the request must be sent to the resolved base URL, not a hard-coded endpoint'
     }
-    'openai-review.ps1 OK - OPENAI_BASE_URL honoured, plain http refused before any request'
+
+    # A loopback endpoint sends the headers, then withholds the body for up to 20s against a 3s attempt timeout.
+    $ast = [Management.Automation.Language.Parser]::ParseFile($wrapper, [ref]$null, [ref]$null)
+    $definition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-OpenAiCompletion' }, $true)
+    if (-not $definition) { throw 'Missing tested boundary Invoke-OpenAiCompletion' }
+    Invoke-Expression $definition.Extent.Text
+    $endpoint = Start-LoopbackEndpoint @('stall')
+    $state = $endpoint.State
+    $failure = $null
+    try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $requestBody = [Text.Encoding]::UTF8.GetBytes('{"model":"fixture-model","messages":[]}')
+        try { $null = Invoke-OpenAiCompletion -Uri "$($endpoint.BaseUri)/chat/completions" -Key 'fixture-key-not-real' -Body $requestBody -AttemptTimeoutSeconds 3 -MaxAttempts 1 } catch { $failure = $_.Exception.Message }
+        $seconds = [Math]::Round($clock.Elapsed.TotalSeconds, 1)
+    } finally {
+        Stop-LoopbackEndpoint $endpoint
+    }
+    if (-not $failure -or $seconds -gt 10) { throw "A stalled body must fail at the 3s attempt timeout, but the call took $($seconds)s (failure: $failure; server: $($state.Error))" }
+    if ($state.Requests -ne 1 -or $failure -notmatch 'no HTTP response\) after 1 attempt') { throw "A stalled body must fail as no HTTP response after 1 attempt (requests: $($state.Requests); failure: $failure)" }
+    'openai-review.ps1 OK - OPENAI_BASE_URL honoured, plain http refused before any request, stalled body bounded per attempt'
 }
 finally {
     $env:OPENAI_API_KEY = $saved.key

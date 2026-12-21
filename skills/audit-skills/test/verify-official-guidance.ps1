@@ -59,6 +59,25 @@ if ($phase1 -notmatch '(?s)Give each worker.*resolved description cap.*listing d
     throw 'Phase 1 must pass the resolved description cap and dropped-description status to workers'
 }
 
+# An unverified cap must never grade truncation. Each clause is checked in the document and
+# on an in-memory copy with that clause removed, so a deleted clause cannot pass.
+function Test-UnknownCapClauses([string] $skillText, [string] $briefText) {
+    $problems = @()
+    if (($skillText -replace '\s+', ' ') -notmatch [regex]::Escape('record the cap as unknown and grade truncation only from observed listing evidence')) {
+        $problems += 'SKILL.md Phase 0 lost the unknown-cap clause'
+    }
+    if (($briefText -replace '\s+', ' ') -notmatch [regex]::Escape('If the cap is unknown, require observed truncation in the session listing')) {
+        $problems += 'audit-brief.md lost the unknown-cap clause'
+    }
+    return $problems
+}
+if (@(Test-UnknownCapClauses $skill $brief).Count) { throw "unknown-cap safeguard: $(@(Test-UnknownCapClauses $skill $brief) -join '; ')" }
+$skillNoClause = $skill -replace '(?s)If the session or its loaded\s+sources cannot be verified, record the cap as unknown and grade truncation\s+only from observed listing evidence\.', ''
+$briefNoClause = $brief -replace '(?s)If the cap is\s+unknown, require observed truncation in the session listing\.', ''
+if ($skillNoClause -ceq $skill -or $briefNoClause -ceq $brief) { throw 'unknown-cap negative fixtures did not remove their clause' }
+if (@(Test-UnknownCapClauses $skillNoClause $brief) -notcontains 'SKILL.md Phase 0 lost the unknown-cap clause') { throw 'red check: removing the SKILL.md unknown-cap clause was not detected' }
+if (@(Test-UnknownCapClauses $skill $briefNoClause) -notcontains 'audit-brief.md lost the unknown-cap clause') { throw 'red check: removing the audit-brief.md unknown-cap clause was not detected' }
+
 # PUBLIC MIRROR: the private copy ships an optional reach probe and asserts the reasons a
 # run may record for not running it. This mirror ships no probe, so the contract here is
 # that SKILL.md says so and the report method line records it as not run.

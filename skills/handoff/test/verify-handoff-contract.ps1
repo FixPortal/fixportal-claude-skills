@@ -47,6 +47,21 @@ if ($skill -match '~/\.pi/') {
     throw 'handoff names a ~/.pi skills root, but PI is recorded as uninstalled'
 }
 
+# Antigravity loads global rule files cumulatively, and workspace rules apply beside user rules.
+$skillFlat = $skill -replace '\s+', ' '
+if ($skillFlat -notmatch [regex]::Escape('both `AGENTS.md` and `GEMINI.md`, each when present')) {
+    throw 'handoff Antigravity row must read both AGENTS.md and GEMINI.md when present, not one or the other'
+}
+if ($skillFlat -match [regex]::Escape('`AGENTS.md` or `GEMINI.md` under')) {
+    throw 'handoff Antigravity row still treats AGENTS.md and GEMINI.md as alternatives'
+}
+if ($skillFlat -notmatch [regex]::Escape('Always check for applicable workspace instructions as well, whether or not user instruction sources exist')) {
+    throw 'handoff must check workspace instructions unconditionally'
+}
+if ($skillFlat -match [regex]::Escape('If none of its user instruction sources exist')) {
+    throw 'handoff still gates the workspace instruction check on missing user sources'
+}
+
 $step2Start = $skill.IndexOf('### 2. Gather git state')
 $step3Start = $skill.IndexOf('### 3. Establish the task')
 if ($step2Start -lt 0 -or $step3Start -le $step2Start) {

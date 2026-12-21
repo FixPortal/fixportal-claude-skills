@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $wrapper = Join-Path $PSScriptRoot '../deepseek-review.ps1'
 if (-not (Test-Path $wrapper)) { throw 'DeepSeek wrapper is missing' }
 $ast = [Management.Automation.Language.Parser]::ParseFile($wrapper, [ref]$null, [ref]$null)
-foreach ($name in 'New-DeepseekRequestBody', 'Read-DeepseekResponse') {
+foreach ($name in 'New-DeepseekRequestBody', 'Read-DeepseekResponse', 'Invoke-DeepseekCompletion') {
     $definition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
     if (-not $definition) { throw "Missing tested boundary $name" }
     Invoke-Expression $definition.Extent.Text
@@ -20,6 +20,22 @@ foreach ($bad in @(
     try { $null = Read-DeepseekResponse $bad 'm' } catch { $rejected = $true }
     if (-not $rejected) { throw 'Wrong-model, truncated, or empty output was accepted' }
 }
+
+# A loopback endpoint sends the headers, then withholds the body for up to 20s against a 3s deadline.
+. (Join-Path $PSScriptRoot 'fixtures' 'loopback-endpoint.ps1')
+$endpoint = Start-LoopbackEndpoint @('stall')
+$state = $endpoint.State
+$failure = $null
+try {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $requestBody = [Text.Encoding]::UTF8.GetBytes((New-DeepseekRequestBody 'deepseek-test' 'prompt'))
+    try { $null = Invoke-DeepseekCompletion "$($endpoint.BaseUri)/chat/completions" 'fake-deepseek-key-offline-test' $requestBody ([DateTime]::UtcNow.AddSeconds(3)) } catch { $failure = $_.Exception.Message }
+    $seconds = [Math]::Round($clock.Elapsed.TotalSeconds, 1)
+} finally {
+    Stop-LoopbackEndpoint $endpoint
+}
+if (-not $failure -or $seconds -gt 10) { throw "A stalled body must fail at the 3s deadline, but the call took $($seconds)s (failure: $failure; server: $($state.Error))" }
+if ($state.Requests -ne 1 -or $failure -notmatch 'no HTTP response\) after 1 attempt') { throw "A stalled body must fail as no HTTP response after 1 attempt (requests: $($state.Requests); failure: $failure)" }
 $manifest = Get-Content (Join-Path $PSScriptRoot '../reviewers.json') -Raw | ConvertFrom-Json
 $seat = @($manifest.reviewers | Where-Object id -eq 'D')
 if ($seat.Count -ne 1 -or $seat[0].supplemental -or $seat[0].vendor -ne 'deepseek' -or $seat[0].repoAccess -or $seat[0].wrapper -ne 'deepseek' -or $seat[0].select.vendor -ne 'deepseek' -or $seat[0].select.tier -ne 'frontier') { throw 'DeepSeek must be a counted, repo-blind seat selecting the frontier tier' }
@@ -32,4 +48,4 @@ if (Test-Path -LiteralPath $registryPath) {
 } else {
     Write-Host 'SKIP: model-registry not present in this tree - the frontier-triaged registry entry is not asserted'
 }
-'DeepSeek contracts passed: verbatim model pass-through, response-model/finish/empty checks, counted repo-blind seat, no judge/verifier role, frontier-triaged registry entry.'
+'DeepSeek contracts passed: verbatim model pass-through, response-model/finish/empty checks, stalled body bounded by the deadline, counted repo-blind seat, no judge/verifier role, frontier-triaged registry entry.'

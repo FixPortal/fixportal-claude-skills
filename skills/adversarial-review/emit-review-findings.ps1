@@ -33,12 +33,31 @@ foreach ($finding in $verdict.findings) {
         }
     }
 }
+function Send-ObservatoryPost([string] $Uri, [string] $Body) {
+    # Invoke-RestMethod -TimeoutSec bounds only the headers; this token bounds the whole post, body included.
+    $client = [System.Net.Http.HttpClient]::new()
+    $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
+    $cts = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(5))
+    try {
+        $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, $Uri)
+        $null = $request.Headers.TryAddWithoutValidation('X-Observatory-Key', $env:OBSERVATORY_API_KEY)
+        $request.Content = [System.Net.Http.StringContent]::new($Body, [System.Text.Encoding]::UTF8, 'application/json')
+        $response = $client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token).GetAwaiter().GetResult()
+        $null = $response.Content.ReadAsStringAsync($cts.Token).GetAwaiter().GetResult()
+        $null = $response.EnsureSuccessStatusCode()
+    }
+    catch {
+        throw ($cts.IsCancellationRequested ? 'no complete Observatory response within 5s' : $_.Exception.GetBaseException().Message)
+    }
+    finally {
+        $cts.Dispose()
+        $client.Dispose()
+    }
+}
+
 $body = @{ runId = $RunId; repo = $Repo; findings = $verdict.findings } | ConvertTo-Json -Depth 20 -Compress
 try {
-    Invoke-RestMethod -Uri "$($env:OBSERVATORY_URL)/api/adversarial-review/findings" `
-        -Method Post -ContentType 'application/json' `
-        -Headers @{ 'X-Observatory-Key' = $env:OBSERVATORY_API_KEY } `
-        -Body $body -TimeoutSec 5 -ErrorAction Stop | Out-Null
+    Send-ObservatoryPost -Uri "$($env:OBSERVATORY_URL)/api/adversarial-review/findings" -Body $body
 } catch {
     Write-Error "Observatory findings emit failed: $_" -ErrorAction Continue
     exit 1

@@ -47,7 +47,21 @@ jobs:
             --strict extra
 """
 PROBE = ("import os, sys\nprint('ARGS', sys.argv[1:])\nprint('STEP_IF', os.environ.get('GATE_STEP_IF_EXEMPT'))\n"
-         "print('STEP', os.environ.get('GATE_STEP_EXEMPT'))\nprint('PTNC', os.environ.get('PRIVILEGED_TRIGGER_NO_CHECKOUT'))\nsys.exit(3)\n")
+         "print('STEP', os.environ.get('GATE_STEP_EXEMPT'))\nprint('PTNC', os.environ.get('PRIVILEGED_TRIGGER_NO_CHECKOUT'))\n"
+         "print('TTPA', os.environ.get('TRUSTED_THIRD_PARTY_ACTIONS'))\nprint('GEX', os.environ.get('GATE_EXEMPT'))\nsys.exit(3)\n")
+SCOPED = """name: CI
+on: [pull_request]
+env:
+  GATE_EXEMPT: workflow-level
+jobs:
+  gate-coverage:
+    runs-on: ubuntu-latest
+    env:
+      GATE_EXEMPT: publish
+    steps:
+      - name: Assert every job in this workflow is gated
+%s        run: python3 .github/scripts/assert_gate_coverage.py .github/workflows/ci.yml
+"""
 
 
 def recipe():
@@ -81,10 +95,25 @@ class LocalRecipe(unittest.TestCase):
     def test_drops_exemptions_exported_in_the_shell(self):
         # An exemption the step does not declare must not leak in from the shell (code review).
         code, output = self.run_recipe(".github/scripts/assert_gate_coverage.py",
-                                       exported={"GATE_STEP_EXEMPT": "backend/check", "PRIVILEGED_TRIGGER_NO_CHECKOUT": "ci.yml"})
+                                       exported={"GATE_STEP_EXEMPT": "backend/check", "PRIVILEGED_TRIGGER_NO_CHECKOUT": "ci.yml",
+                                                 "TRUSTED_THIRD_PARTY_ACTIONS": "evil/action"})
         self.assertEqual(code, 3, output)
         self.assertIn("STEP None", output)
         self.assertIn("PTNC None", output)
+        self.assertIn("TTPA None", output)
+
+    def test_merges_workflow_then_job_then_step_env(self):
+        # CI gives a job-level GATE_EXEMPT to the step; a step value wins over job, job over workflow.
+        script = ".github/scripts/assert_gate_coverage.py"
+        code, output = self.run_recipe(script, workflow=SCOPED % "")
+        self.assertEqual(code, 3, output)
+        self.assertIn("GEX publish", output)
+        code, output = self.run_recipe(script, workflow=SCOPED % "        env:\n          GATE_EXEMPT: build\n")
+        self.assertEqual(code, 3, output)
+        self.assertIn("GEX build", output)
+        code, output = self.run_recipe(script, workflow=SCOPED.replace("    env:\n      GATE_EXEMPT: publish\n", "") % "")
+        self.assertEqual(code, 3, output)
+        self.assertIn("GEX workflow-level", output)
 
     def test_refuses_to_guess_when_no_step_runs_the_script(self):
         code, output = self.run_recipe(".github/scripts/assert_workflow_hygiene.py")

@@ -158,6 +158,28 @@ param(
 
 if (-not ($env:OBSERVATORY_API_KEY -and $env:OBSERVATORY_URL)) { exit 0 }
 
+function Send-ObservatoryPost([string] $Uri, [string] $Body) {
+    # Invoke-RestMethod -TimeoutSec bounds only the headers; this token bounds the whole post, body included.
+    $client = [System.Net.Http.HttpClient]::new()
+    $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
+    $cts = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(5))
+    try {
+        $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, $Uri)
+        $null = $request.Headers.TryAddWithoutValidation('X-Observatory-Key', $env:OBSERVATORY_API_KEY)
+        $request.Content = [System.Net.Http.StringContent]::new($Body, [System.Text.Encoding]::UTF8, 'application/json')
+        $response = $client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token).GetAwaiter().GetResult()
+        $null = $response.Content.ReadAsStringAsync($cts.Token).GetAwaiter().GetResult()
+        $null = $response.EnsureSuccessStatusCode()
+    }
+    catch {
+        throw ($cts.IsCancellationRequested ? 'no complete Observatory response within 5s' : $_.Exception.GetBaseException().Message)
+    }
+    finally {
+        $cts.Dispose()
+        $client.Dispose()
+    }
+}
+
 $body = @{
     eventType        = 'adversarial-review-run'
     reviewer         = $Reviewer
@@ -184,14 +206,7 @@ try {
     # 400s there and the catch swallows it -- which is why the dashboard's
     # adversarial-review section stayed empty. The body already matches
     # AdversarialReviewRunRequest exactly.
-    Invoke-RestMethod `
-        -Uri "$($env:OBSERVATORY_URL)/api/adversarial-review/runs" `
-        -Method Post `
-        -ContentType 'application/json' `
-        -Headers @{ 'X-Observatory-Key' = $env:OBSERVATORY_API_KEY } `
-        -Body $body `
-        -TimeoutSec 5 `
-        -ErrorAction Stop | Out-Null
+    Send-ObservatoryPost -Uri "$($env:OBSERVATORY_URL)/api/adversarial-review/runs" -Body $body
 } catch {
     Write-Error "Observatory emit failed [$Reviewer/$Role]: $_"
     exit 1

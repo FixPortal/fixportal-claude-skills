@@ -53,7 +53,7 @@ procedure below for the answer given.
 | Codex | `~/.codex/AGENTS.md` |
 | Copilot CLI | `~/.copilot/copilot-instructions.md` and personal `*.instructions.md` files under `~/.copilot/instructions/`, when present |
 | Kimi Code | `~/.agents/AGENTS.md` and the optional `AGENTS.md` under `KIMI_CODE_HOME` (default `~/.kimi-code/`) |
-| Antigravity | `AGENTS.md` or `GEMINI.md` under `~/.gemini/` or `~/.gemini/config/`, plus applicable rules under `~/.gemini/config/rules/` and `~/.gemini/antigravity-cli/rules/` |
+| Antigravity | both `AGENTS.md` and `GEMINI.md`, each when present, under `~/.gemini/` and `~/.gemini/config/` (Antigravity applies every global file it finds, not one), plus applicable rules under `~/.gemini/config/rules/` and `~/.gemini/antigravity-cli/rules/` |
 
 Codex and Copilot CLI are separate targets with separate rule files — do not
 read one and assume it covers the other.
@@ -76,9 +76,9 @@ identify a single vendor: the empty case is a model the registry does not
 know, the multi-vendor case a query too loose to route, and both end the same
 way — name no target and record what was asked for instead.
 
-Read the target’s instruction sources at runtime. If none of its user
-instruction sources exist, record that in the brief and check for applicable
-workspace instructions. The handoff records the rules that actually apply to
+Read the target’s instruction sources at runtime. Always check for applicable
+workspace instructions as well, whether or not user instruction sources exist,
+and record in the brief whether any user sources were found. The handoff records the rules that actually apply to
 the target session.
 
 ### 2. Gather git state — read-only

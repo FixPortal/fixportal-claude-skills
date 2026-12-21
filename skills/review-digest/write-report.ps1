@@ -108,7 +108,9 @@ if ($deliberate.Count) {
 foreach ($r in $rows) {
     $md.Add(''); $md.Add("## $($r.repo)"); $md.Add('')
     $md.Add("Path: ``$($r.resolvedPath)``. HEAD: ``$($r.headSha)``. Workload: $($r.score).$(if ($r.collectorError) { " Collector error: $($r.collectorError)." })")
-    if (@($r.canonicalCopies).Count) { $md.Add("$(@($r.canonicalCopies).Count) verbatim canonical cop$(if (@($r.canonicalCopies).Count -eq 1) { 'y' } else { 'ies' }) not counted here: reviewed in the source repository.") }
+    # A collector-error row has no canonicalCopies property; @($null).Count is 1.
+    $copyCount = @($r.canonicalCopies | Where-Object { $null -ne $_ }).Count
+    if ($copyCount) { $md.Add("$copyCount verbatim canonical cop$(if ($copyCount -eq 1) { 'y' } else { 'ies' }) not counted here: reviewed in the source repository.") }
     foreach ($g in @($r.reviewCoverage | Where-Object { $_.files -and -not $r.exempt })) {
         $md.Add('')
         $md.Add("### $($g.date) $($g.scopeKind) review, $(Link $g.indexPath)")

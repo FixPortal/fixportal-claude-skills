@@ -73,6 +73,11 @@ $guardExempt = [regex]::Match($guard, '(?m)^\s+PRIVILEGED_TRIGGER_NO_CHECKOUT:\s
 if (-not $guardExempt -or $reviewPolicy -notmatch [regex]::Escape("PRIVILEGED_TRIGGER_NO_CHECKOUT=$guardExempt python3 .github/scripts/assert_workflow_hygiene.py")) { throw 'review-policy.md does not document the local hygiene invocation with the guard value' }
 # C5: JS/TS mutation lanes have a rule, capped like the .NET lane.
 if ($mutation -notmatch '(?s)### StrykerJS \(JS/TS\) lanes.*`timeout-minutes: 30`.*stryker\.conf\.json.*--mutate') { throw 'mutation.md has no StrykerJS rule with config, shard and cap' }
+# C5b: the StrykerJS failure policy is stated inside that section, not elsewhere in the file.
+$stryker = [regex]::Match($mutation, '(?s)### StrykerJS \(JS/TS\) lanes.*?(?=\r?\n#{1,3} |\z)').Value
+if ($stryker -notmatch [regex]::Escape('`thresholds.break: null`')) { throw 'the StrykerJS section does not set thresholds.break: null' }
+if ($stryker -notmatch [regex]::Escape('`if-no-files-found: error`')) { throw 'the StrykerJS section does not require if-no-files-found: error' }
+if ($stryker -notmatch 'no `continue-on-error`') { throw 'the StrykerJS section does not forbid continue-on-error' }
 # C6: the manifest stamp is the checkout HEAD, and both the script and the reference say so.
 if ($syncScript -notmatch 'NOT the last commit that touched the asset' -or $ci -notmatch 'not the last commit\s+that touched each asset') { throw 'the manifest commit stamp is not described the same way in the script and ci-workflow.md' }
 
