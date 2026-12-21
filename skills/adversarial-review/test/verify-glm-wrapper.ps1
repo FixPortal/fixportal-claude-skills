@@ -60,6 +60,12 @@ $denied = Invoke-GlmCase @('denied', 'ok') 60
 if ($denied.Requests -ne 1 -or $denied.Failure -notmatch 'HTTP 401\) after 1 attempt') { throw "A 401 must fail on the first attempt without retry (requests: $($denied.Requests); failure: $($denied.Failure))" }
 if ($denied.Failure.Contains($fakeKey) -or -not $denied.Failure.Contains('[REDACTED]')) { throw "The terminal error must redact the key: $($denied.Failure)" }
 
+# An error status decides the retry even when its body is cut short; a cut-short 200 is still a transport failure.
+$cutError = Invoke-GlmCase @('cut400', 'ok') 60
+if ($cutError.Requests -ne 1 -or $cutError.Failure -notmatch 'HTTP 400\) after 1 attempt') { throw "A 400 with a truncated body must fail on the first attempt as HTTP 400 (requests: $($cutError.Requests); failure: $($cutError.Failure))" }
+$cutOk = Invoke-GlmCase @('cut200', 'ok') 60
+if ($cutOk.Failure -or $cutOk.Requests -ne 2 -or -not $cutOk.Result) { throw "A 200 with a truncated body must be retried (requests: $($cutOk.Requests); failure: $($cutOk.Failure))" }
+
 # The endpoint sends headers, then holds the body for 20s against a 3s deadline.
 $stalled = Invoke-GlmCase @('stall') 3
 if (-not $stalled.Failure -or $stalled.Seconds -gt 10) { throw "A stalled body must fail at the 3s deadline, but the call took $($stalled.Seconds)s (failure: $($stalled.Failure))" }

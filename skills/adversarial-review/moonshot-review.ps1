@@ -82,10 +82,12 @@ function Invoke-MoonshotCompletion([string]$Uri, [string]$Key, [byte[]]$Body, [D
                 $request.Content = [Net.Http.ByteArrayContent]::new($Body)
                 $request.Content.Headers.ContentType = [Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/json; charset=utf-8')
                 $response = $client.SendAsync($request, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token).GetAwaiter().GetResult()
-                $text = $response.Content.ReadAsStringAsync($cts.Token).GetAwaiter().GetResult()
                 $status = [int]$response.StatusCode
+                $text = $response.Content.ReadAsStringAsync($cts.Token).GetAwaiter().GetResult()
                 $detail = "Response status code does not indicate success: $status ($($response.ReasonPhrase)). $text"
             } catch {
+                # An error status still decides the retry; a 2xx whose body never completed is a transport failure.
+                if ($status -ge 200 -and $status -lt 300) { $status = $null }
                 $detail = $cts.IsCancellationRequested ? "no complete response within the remaining $([int]$budget.TotalSeconds)s budget" : $_.Exception.GetBaseException().Message
             } finally {
                 $cts.Dispose()

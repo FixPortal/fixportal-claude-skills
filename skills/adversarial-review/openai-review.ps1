@@ -199,12 +199,14 @@ function Invoke-OpenAiCompletion([string] $Uri, [string] $Key, [byte[]] $Body, [
                 $request.Content = [System.Net.Http.ByteArrayContent]::new($Body)
                 $request.Content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/json; charset=utf-8')
                 $response = $client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token).GetAwaiter().GetResult()
-                $text = $response.Content.ReadAsStringAsync($cts.Token).GetAwaiter().GetResult()
                 $statusCode = [int]$response.StatusCode
+                $text = $response.Content.ReadAsStringAsync($cts.Token).GetAwaiter().GetResult()
                 $message = "Response status code does not indicate success: $statusCode ($($response.ReasonPhrase))."
                 $detail = $text
             }
             catch {
+                # An error status still decides the retry; a 2xx whose body never completed is a transport failure.
+                if ($statusCode -ge 200 -and $statusCode -lt 300) { $statusCode = $null }
                 $message = $cts.IsCancellationRequested ? "no complete response within ${AttemptTimeoutSeconds}s" : $_.Exception.GetBaseException().Message
             }
             finally {

@@ -6,8 +6,10 @@
 #   ok     200 with a complete chat-completion body (model glm-test, usage 11/7)
 #   busy   503 with a retryable error body
 #   denied 401 whose body echoes the received Authorization header, to test redaction
-#   stall  200 declaring a 1000-byte body, sending 10 bytes, then holding the connection until the client
+#   stall  200 declaring a 1000-byte body, sending 9 bytes, then holding the connection until the client
 #          disconnects or 20s pass
+#   cut200 200 declaring a 1000-byte body, sending 9 bytes, then closing the connection
+#   cut400 400, cut short the same way
 function Start-LoopbackEndpoint([string[]] $Actions) {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     try { $listener.Start() } catch { throw "Cannot start the loopback test endpoint on 127.0.0.1: $($_.Exception.Message)" }
@@ -37,10 +39,11 @@ function Start-LoopbackEndpoint([string[]] $Actions) {
                             'ok' { 200, 'OK', '{"model":"glm-test","choices":[{"finish_reason":"stop","message":{"content":"F1: AGREE"}}],"usage":{"prompt_tokens":11,"completion_tokens":7}}' }
                             'busy' { 503, 'Service Unavailable', '{"error":{"code":"1305","message":"busy"}}' }
                             'denied' { 401, 'Unauthorized', ('{"error":{"code":"1000","message":"rejected ' + $State.Authorization + '"}}') }
-                            'stall' { 200, 'OK', '{"model":' }
+                            { $_ -in 'stall', 'cut200' } { 200, 'OK', '{"model":' }
+                            'cut400' { 400, 'Bad Request', '{"error":' }
                         }
                         $bytes = [Text.Encoding]::UTF8.GetBytes($text)
-                        $declared = $action -eq 'stall' ? 1000 : $bytes.Length
+                        $declared = $action -in 'stall', 'cut200', 'cut400' ? 1000 : $bytes.Length
                         $head = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $status $reason`r`nContent-Type: application/json`r`nContent-Length: $declared`r`nConnection: close`r`n`r`n")
                         $stream.Write($head, 0, $head.Length)
                         $stream.Write($bytes, 0, $bytes.Length)

@@ -42,6 +42,20 @@ try {
 }
 if (-not $failure -or $seconds -gt 10) { throw "A stalled body must fail at the 3s deadline, but the call took $($seconds)s (failure: $failure; server: $($state.Error))" }
 if ($state.Requests -ne 1 -or $failure -notmatch 'no HTTP response\) after 1 attempt') { throw "A stalled body must fail as no HTTP response after 1 attempt (requests: $($state.Requests); failure: $failure)" }
+
+# An error status decides the retry even when its body is cut short; a cut-short 200 is still a transport failure.
+foreach ($cut in @(@{ Actions = @('cut400', 'ok'); Requests = 1 }, @{ Actions = @('cut200', 'ok'); Requests = 2 })) {
+    $endpoint = Start-LoopbackEndpoint $cut.Actions
+    $result = $null
+    $failure = $null
+    try {
+        try { $result = Invoke-MoonshotCompletion "$($endpoint.BaseUri)/chat/completions" 'fake-moonshot-key-offline-test' $requestBody ([DateTime]::UtcNow.AddSeconds(60)) } catch { $failure = $_.Exception.Message }
+    } finally {
+        Stop-LoopbackEndpoint $endpoint
+    }
+    $outcomeOk = if ($cut.Requests -eq 1) { $failure -match 'HTTP 400\) after 1 attempt' } else { $result -and -not $failure }
+    if ($endpoint.State.Requests -ne $cut.Requests -or -not $outcomeOk) { throw "$($cut.Actions[0]): expected $($cut.Requests) request(s), got $($endpoint.State.Requests) (failure: $failure)" }
+}
 $manifest = Get-Content (Join-Path $PSScriptRoot '../reviewers.json') -Raw | ConvertFrom-Json
 if ($manifest.wrappers.moonshot -ne 'moonshot-review.ps1') { throw 'moonshot wrapper must be registered' }
 $seat = @($manifest.reviewers | Where-Object id -eq 'M')
