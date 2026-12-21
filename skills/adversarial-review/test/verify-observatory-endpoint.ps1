@@ -69,4 +69,33 @@ $rejected = $false
 try { Assert-ObservatoryEndpoint 'single-quoted codex-review.ps1' $singleQuoted } catch { $rejected = $true }
 if (-not $rejected) { throw 'a driver adding a single-quoted literal-host post beside the valid one was accepted' }
 
+# Each driver's Send-ObservatoryPost must deliver a post and must give up on a stalled body within its 5s
+# budget. A loopback endpoint answers each connection in turn: ok, then headers with a withheld body, held until
+# the client disconnects or 20s pass.
+. (Join-Path $PSScriptRoot 'fixtures' 'loopback-endpoint.ps1')
+$endpoint = Start-LoopbackEndpoint @($drivers | ForEach-Object { 'ok'; 'stall' })
+$state = $endpoint.State
+$savedKey = $env:OBSERVATORY_API_KEY
+try {
+    $env:OBSERVATORY_API_KEY = 'fake-observatory-key-offline-test'
+    $uri = "$($endpoint.BaseUri)/api/events"
+    foreach ($name in $drivers) {
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..' $name), [ref]$null, [ref]$null)
+        $definition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Send-ObservatoryPost' }, $true)
+        if (-not $definition) { throw "$name has no Send-ObservatoryPost to test" }
+        Invoke-Expression $definition.Extent.Text
+        $before = $state.Requests
+        Send-ObservatoryPost -Uri $uri -Body '{"probe":1}'
+        if ($state.Requests -ne $before + 1 -or $state.ObservatoryKey -cne $env:OBSERVATORY_API_KEY -or $state.Body -cne '{"probe":1}') { throw "$name did not deliver its telemetry post with the Observatory key (server: $($state.Error))" }
+        $failure = $null
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        try { Send-ObservatoryPost -Uri $uri -Body '{"probe":2}' } catch { $failure = $_.Exception.Message }
+        $seconds = [Math]::Round($clock.Elapsed.TotalSeconds, 1)
+        if (-not $failure -or $seconds -gt 10) { throw "$name telemetry post must give up on a stalled body within 5s, but took $($seconds)s (failure: $failure; server: $($state.Error))" }
+    }
+} finally {
+    $env:OBSERVATORY_API_KEY = $savedKey
+    Stop-LoopbackEndpoint $endpoint
+}
+
 'adversarial-review observatory endpoint contract OK'

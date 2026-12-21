@@ -64,6 +64,45 @@ function Read-MoonshotResponse($Response, [string]$Model) {
     $choice.message.content
 }
 
+function Invoke-MoonshotCompletion([string]$Uri, [string]$Key, [byte[]]$Body, [DateTime]$Deadline) {
+    $retryable = @(408, 429, 500, 502, 503, 504)
+    $maxAttempts = 3
+    # Invoke-RestMethod -TimeoutSec bounds only the headers, so a stalled body would run past the deadline.
+    $client = [Net.Http.HttpClient]::new()
+    $client.Timeout = [Threading.Timeout]::InfiniteTimeSpan
+    try {
+        for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            $status = $null
+            $text = $null
+            $budget = [TimeSpan]::FromSeconds([Math]::Max(1, ($Deadline - [DateTime]::UtcNow).TotalSeconds))
+            $cts = [Threading.CancellationTokenSource]::new($budget)
+            try {
+                $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Post, $Uri)
+                $request.Headers.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $Key)
+                $request.Content = [Net.Http.ByteArrayContent]::new($Body)
+                $request.Content.Headers.ContentType = [Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/json; charset=utf-8')
+                $response = $client.SendAsync($request, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token).GetAwaiter().GetResult()
+                $text = $response.Content.ReadAsStringAsync($cts.Token).GetAwaiter().GetResult()
+                $status = [int]$response.StatusCode
+                $detail = "Response status code does not indicate success: $status ($($response.ReasonPhrase)). $text"
+            } catch {
+                $detail = $cts.IsCancellationRequested ? "no complete response within the remaining $([int]$budget.TotalSeconds)s budget" : $_.Exception.GetBaseException().Message
+            } finally {
+                $cts.Dispose()
+            }
+            if ($status -ge 200 -and $status -lt 300) { return $text | ConvertFrom-Json }
+            $detail = $detail.Replace($Key, '[REDACTED]')
+            $backoff = [Math]::Pow(2, $attempt) + (Get-Random -Minimum 0.0 -Maximum 1.0)
+            if ($attempt -eq $maxAttempts -or ($null -ne $status -and $retryable -notcontains $status) -or ([DateTime]::UtcNow.AddSeconds($backoff + 30) -gt $Deadline)) {
+                throw "Moonshot API call failed ($($null -eq $status ? 'no HTTP response' : "HTTP $status")) after $attempt attempt(s): $detail"
+            }
+            Start-Sleep -Seconds $backoff
+        }
+    } finally {
+        $client.Dispose()
+    }
+}
+
 function Get-RegistryCost([string]$Model, [long]$InTok, [long]$OutTok) {
     $registryPath = Join-Path (Join-Path (Split-Path $PSScriptRoot -Parent) 'model-registry') 'registry.json'
     $priceHelper = Join-Path (Split-Path $registryPath -Parent) 'price.ps1'
@@ -108,28 +147,9 @@ if ([string]::IsNullOrWhiteSpace($key)) { throw 'Empty Moonshot credential.' }
 try {
     $effortForRequest = if ($Preflight) { 'low' } else { $Effort }
     $body = [Text.Encoding]::UTF8.GetBytes((New-MoonshotRequestBody $Model $prompt $effortForRequest))
-    $retryable = @(408, 429, 500, 502, 503, 504)
-    $maxAttempts = 3
-    $response = $null
     # TimeoutSeconds is a TOTAL budget across attempts, so the wrapper fails on its own before the driver's
     # 2700s round ceiling instead of letting three full-length attempts run past it.
-    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
-        $remaining = [int][Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalSeconds)
-        try {
-            $response = Invoke-RestMethod -Uri "$BaseUrl/chat/completions" -Method Post -ContentType 'application/json; charset=utf-8' `
-                -Headers @{ Authorization = "Bearer $key" } -Body $body -TimeoutSec ([Math]::Max(1, $remaining))
-            break
-        } catch {
-            $status = $_.Exception.Response?.StatusCode.value__
-            $detail = "$($_.Exception.Message) $($_.ErrorDetails.Message)".Replace($key, '[REDACTED]')
-            $backoff = [Math]::Pow(2, $attempt) + (Get-Random -Minimum 0.0 -Maximum 1.0)
-            if ($attempt -eq $maxAttempts -or ($null -ne $status -and $retryable -notcontains $status) -or ([DateTime]::UtcNow.AddSeconds($backoff + 30) -gt $deadline)) {
-                throw "Moonshot API call failed ($($null -eq $status ? 'no HTTP response' : "HTTP $status")) after $attempt attempt(s): $detail"
-            }
-            Start-Sleep -Seconds $backoff
-        }
-    }
+    $response = Invoke-MoonshotCompletion "$BaseUrl/chat/completions" $key $body ([DateTime]::UtcNow.AddSeconds($TimeoutSeconds))
     $text = Read-MoonshotResponse $response $Model
     if ($Preflight) {
         if (($text.Trim() -replace '\.$', '') -ne 'MOONSHOT_PREFLIGHT_OK') { throw "Unexpected Moonshot preflight response: $($text.Trim())" }

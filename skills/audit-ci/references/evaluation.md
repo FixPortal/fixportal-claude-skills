@@ -127,14 +127,19 @@ executable cross-check:
    Never infer approval from timeouts or repository configuration. The executable result
    is `APPROVED_EXCEPTION`, not `COMPLIANT`.
 
-   Pass `-Visibility public|private|internal` from `gh repo view --json visibility`; omitted,
-   the checker asks `gh` itself and otherwise treats visibility as unknown. A public
+   Pass `-Visibility public|private|internal` from
+   `gh repo view <owner>/<name> --json visibility --jq .visibility`, naming the audited
+   repository. A bare `gh repo view` reads the current directory's repository or `GH_REPO`,
+   which can be a different one, and a public answer for a private target waives its secret
+   job and sweep. Omitted, the checker asks `gh` about the audited checkout's own `origin`
+   and otherwise treats visibility as unknown. A public
    repository needs no private secret job (`SecretJob` reads `not applicable: public
-   repository`), and an unknown one is held to the private contract. Four results are passes
-   that rest on less than a full check, so report each one: `CostEvidence.Status`
-   `NOT_MEASURED` (no .NET job in the required lane), `MtpJobsWithoutPerTestCeiling` (the
-   repository runs MTP, so only the job cap bounds a test), `ExtendedAssets` (a guard kept as
-   a sanctioned superset: every canonical line present and the copy's hash recorded in
+   repository`), and an unknown one is held to the private contract. Report each of four
+   results. Two are coverage gaps, not passes, so report them as unmeasured, never as clean:
+   `CostEvidence.Status` `NOT_MEASURED` (no .NET job in the required lane) and
+   `MtpJobsWithoutPerTestCeiling` (the repository runs MTP, so only the job cap bounds a
+   test). Two are passes that rest on less than a full check: `ExtendedAssets` (a guard kept
+   as a sanctioned superset: every canonical line present and the copy's hash recorded in
    `.github/canonical-assets.json`, but line order and added lines are not reviewed), and a
    `SecretJob` that is not applicable.
 

@@ -587,7 +587,7 @@ $results = foreach ($r in $repos) {
     # Covered source that changed is drift even when no source is left at HEAD: deleting a
     # repository's last reviewed source file is a change nobody has reviewed.
     $coveredSourceDrift = [bool]@($coverage | ForEach-Object { @($_.changedFiles) } | Where-Object { $_ -match $sourceExtRegex }).Count
-    $queue = if ($isExempt) { 'exempt' } elseif (-not $hasSource -and -not $coveredSourceDrift) { 'none' } elseif (-not $coverage.Count) { 'no-usable-review' } elseif ($newSource.Count) { 'new-source' } elseif ($changedFiles.Count -or $groupDrift) { 'drift' } elseif ($openReviews.Count) { 'open-review' } else { 'none' }
+    $queue = if ($isExempt) { 'exempt' } elseif (-not $hasSource -and -not $coveredSourceDrift) { 'none' } elseif (-not $coverage.Count) { if ($uncoveredSource.Count) { 'no-usable-review' } else { 'none' } } elseif ($newSource.Count) { 'new-source' } elseif ($changedFiles.Count -or $groupDrift) { 'drift' } elseif ($openReviews.Count) { 'open-review' } else { 'none' }
     if ($queue -eq 'no-usable-review') {
         $score = $uncoveredSource.Count
     }

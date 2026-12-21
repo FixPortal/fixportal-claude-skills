@@ -491,13 +491,17 @@ With that ordering understood, add both:
    It must turn errexit on and never turn it off (`set +e` or `set +o errexit` anywhere fails
    it). Its merge-base operands must resolve to the call's SHA and `FETCH_HEAD` arguments,
    by position, either directly or through single-assignment variables and
-   `git rev-parse "<x>^{commit}"`, so `HEAD HEAD` or swapped operands fail. And it must fail
-   closed in one of two ways. One is a bare top-level `git merge-base --is-ancestor A B` line.
-   The other is an `if ! git merge-base --is-ancestor A B; then` block containing `exit N`,
-   `exit "$v"` (with `v` assigned a non-zero literal), `false`, or `return N` inside a
-   function called at top level with the script's own arguments. Nothing may follow
-   merge-base with `||`. A mention in a comment or an `echo` does not count, and a shape the
-   checker cannot follow is refused rather than passed.
+   `git rev-parse "<x>^{commit}"`, so `HEAD HEAD` or swapped operands fail. The script must
+   not rebind its positional parameters (`shift`, or `set` with an argument list such as
+   `set -- HEAD HEAD`). And it must fail closed in one of two ways. One is a bare top-level
+   `git merge-base --is-ancestor A B` line. The other is an `if ! git merge-base
+   --is-ancestor A B; then` block containing `exit N`, `exit "$v"` (with `v` assigned a
+   non-zero literal), `false`, or `return N`. A block inside a function counts only when a
+   top-level line calls that function with the script's own arguments. Nothing may follow
+   merge-base with `||`. The calling step must not turn errexit off before the call unless
+   the call is its last command, since a later command would replace the script's failure.
+   A mention in a comment or an `echo` does not count, and a shape the checker cannot follow
+   is refused rather than passed.
 
 2. **Where publish is triggered by a branch push rather than a tag, gate on the ref
    itself** — `if: github.event_name == 'push' && github.ref == 'refs/heads/main'` — and
@@ -620,7 +624,7 @@ Rules, each of which is a way this goes wrong:
   `id:` cannot be listed: give it one.
 - **Run the checkers locally with the workflow's own env.** `GATE_EXEMPT`,
   `GATE_STEP_IF_EXEMPT` and the guard's `PRIVILEGED_TRIGGER_NO_CHECKOUT` exist only in the
-  step `env:` that runs each checker, so a bare local run fails on exemptions CI grants. Do not
+  `env:` (workflow, job or step) that runs each checker, so a bare local run fails on exemptions CI grants. Do not
   retype them; this runs the named checker exactly as its workflow step does, from the
   repository root (PyYAML required, as for the hygiene checker):
 
@@ -656,7 +660,8 @@ Rules, each of which is a way this goes wrong:
                   mine.append(command)
               if not mine:
                   continue
-              env = {**inherited, **{key: str(value) for key, value in (step.get("env") or {}).items()}}
+              # GitHub applies workflow, then job, then step env, each overriding the one before.
+              env = {**inherited, **{key: str(value) for scope in (document, job, step) for key, value in (scope.get("env") or {}).items()}}
               codes = []
               for command in mine:
                   print(f"{workflow}: {shlex.join(command)}", file=sys.stderr)

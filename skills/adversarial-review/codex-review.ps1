@@ -100,6 +100,28 @@ function Read-InputFile([string] $path, [string] $label) {
     Get-Content -LiteralPath $path -Raw
 }
 
+function Send-ObservatoryPost([string] $Uri, [string] $Body) {
+    # Invoke-RestMethod -TimeoutSec bounds only the headers; this token bounds the whole post, body included.
+    $client = [System.Net.Http.HttpClient]::new()
+    $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
+    $cts = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(5))
+    try {
+        $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, $Uri)
+        $null = $request.Headers.TryAddWithoutValidation('X-Observatory-Key', $env:OBSERVATORY_API_KEY)
+        $request.Content = [System.Net.Http.StringContent]::new($Body, [System.Text.Encoding]::UTF8, 'application/json')
+        $response = $client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token).GetAwaiter().GetResult()
+        $null = $response.Content.ReadAsStringAsync($cts.Token).GetAwaiter().GetResult()
+        $null = $response.EnsureSuccessStatusCode()
+    }
+    catch {
+        throw ($cts.IsCancellationRequested ? 'no complete Observatory response within 5s' : $_.Exception.GetBaseException().Message)
+    }
+    finally {
+        $cts.Dispose()
+        $client.Dispose()
+    }
+}
+
 if ($InstructionPath) { $Instruction = Read-InputFile $InstructionPath 'Instruction file' }
 if ([string]::IsNullOrWhiteSpace($Instruction)) {
     Write-Error 'Provide the review instruction via -Instruction or -InstructionPath.'; exit 2
@@ -266,15 +288,11 @@ if ($env:OBSERVATORY_API_KEY -and $env:OBSERVATORY_URL -and ($inTok -gt 0 -or $o
         rawPayload       = (@{ source = 'codex-review'; session = $sessionId; role = 'adversarial-review reviewer'; billing = 'subscription'; costUnknown = $costUnknown } | ConvertTo-Json -Compress)
     } | ConvertTo-Json -Compress
     $obsReq = @{
-        Uri         = "$observatoryUrl/api/events"
-        Method      = 'Post'
-        ContentType = 'application/json'
-        Headers     = @{ 'X-Observatory-Key' = $env:OBSERVATORY_API_KEY }
-        Body        = $obsBody
-        TimeoutSec  = 5
-        ErrorAction = 'SilentlyContinue'
+        Uri  = "$observatoryUrl/api/events"
+        Body = $obsBody
     }
-    try { Invoke-RestMethod @obsReq | Out-Null } catch {}
+    # Telemetry is best-effort: a failed post must never fail the review.
+    try { Send-ObservatoryPost @obsReq } catch {}
 }
 
 if ($OutPath) {

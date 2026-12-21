@@ -182,8 +182,59 @@ $requestBody = @{
 # before giving up. 401 is included deliberately: it is normally an auth error
 # (and a real one still fails after the retries), but this account also emits it
 # spuriously under load.
-$retryableStatus = @(401, 408, 429, 500, 502, 503, 504)
-$maxAttempts = 4
+function Invoke-OpenAiCompletion([string] $Uri, [string] $Key, [byte[]] $Body, [int] $AttemptTimeoutSeconds = 300, [int] $MaxAttempts = 4) {
+    $retryableStatus = @(401, 408, 429, 500, 502, 503, 504)
+    # Invoke-RestMethod -TimeoutSec bounds only the headers, so a stalled body would hang the attempt.
+    $client = [System.Net.Http.HttpClient]::new()
+    $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
+    try {
+        for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+            $statusCode = $null
+            $text = $null
+            $detail = ''
+            $cts = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds($AttemptTimeoutSeconds))
+            try {
+                $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, $Uri)
+                $request.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $Key)
+                $request.Content = [System.Net.Http.ByteArrayContent]::new($Body)
+                $request.Content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/json; charset=utf-8')
+                $response = $client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token).GetAwaiter().GetResult()
+                $text = $response.Content.ReadAsStringAsync($cts.Token).GetAwaiter().GetResult()
+                $statusCode = [int]$response.StatusCode
+                $message = "Response status code does not indicate success: $statusCode ($($response.ReasonPhrase))."
+                $detail = $text
+            }
+            catch {
+                $message = $cts.IsCancellationRequested ? "no complete response within ${AttemptTimeoutSeconds}s" : $_.Exception.GetBaseException().Message
+            }
+            finally {
+                $cts.Dispose()
+            }
+            if ($statusCode -ge 200 -and $statusCode -lt 300) { return $text | ConvertFrom-Json }
+
+            # A null status code means no HTTP response arrived at all — a timeout,
+            # DNS failure, or connection reset. Those are the most
+            # common transient failures of the lot, so they must retry too; keying the
+            # decision on the status code alone would exclude exactly the class this
+            # retry exists for.
+            $isRetryable = ($null -eq $statusCode) -or ($retryableStatus -contains $statusCode)
+            if (-not $isRetryable -or $attempt -eq $MaxAttempts) {
+                $where = if ($null -eq $statusCode) { 'no HTTP response' } else { "HTTP $statusCode" }
+                throw "OpenAI API call failed ($where) after $attempt attempt(s): $message`n$detail"
+            }
+
+            # Exponential backoff with jitter, so concurrent chunks do not retry in lockstep.
+            $backoff = [Math]::Pow(2, $attempt) + (Get-Random -Minimum 0.0 -Maximum 1.0)
+            $what = if ($null -eq $statusCode) { 'no HTTP response' } else { "HTTP $statusCode" }
+            Write-Warning ("OpenAI $what (attempt $attempt/$MaxAttempts) — retrying in $([Math]::Round($backoff,1))s")
+            Start-Sleep -Seconds $backoff
+        }
+    }
+    finally {
+        $client.Dispose()
+    }
+}
+
 $response = $null
 
 # Endpoint override for API-compatible gateways; defaults to the public endpoint. The
@@ -198,40 +249,12 @@ if (-not [System.Uri]::TryCreate($openAiBaseUrl, [System.UriKind]::Absolute, [re
     exit 1
 }
 
-for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
-    try {
-        $response = Invoke-RestMethod `
-            -Uri "$openAiBaseUrl/chat/completions" `
-            -Method Post `
-            -ContentType 'application/json; charset=utf-8' `
-            -Headers @{ 'Authorization' = "Bearer $env:OPENAI_API_KEY" } `
-            -Body ([System.Text.Encoding]::UTF8.GetBytes($requestBody)) `
-            -TimeoutSec 300
-        break
-    }
-    catch {
-        $statusCode = $_.Exception.Response?.StatusCode.value__
-        $detail = ''
-        try { $detail = $_.ErrorDetails.Message } catch {}
-
-        # A null status code means no HTTP response arrived at all — a timeout
-        # (past -TimeoutSec), DNS failure, or connection reset. Those are the most
-        # common transient failures of the lot, so they must retry too; keying the
-        # decision on the status code alone would exclude exactly the class this
-        # retry exists for.
-        $isRetryable = ($null -eq $statusCode) -or ($retryableStatus -contains $statusCode)
-        if (-not $isRetryable -or $attempt -eq $maxAttempts) {
-            $where = if ($null -eq $statusCode) { 'no HTTP response' } else { "HTTP $statusCode" }
-            Write-Error ("OpenAI API call failed ($where) after $attempt attempt(s): $($_.Exception.Message)`n$detail")
-            exit 1
-        }
-
-        # Exponential backoff with jitter, so concurrent chunks do not retry in lockstep.
-        $backoff = [Math]::Pow(2, $attempt) + (Get-Random -Minimum 0.0 -Maximum 1.0)
-        $what = if ($null -eq $statusCode) { 'no HTTP response' } else { "HTTP $statusCode" }
-        Write-Warning ("OpenAI $what (attempt $attempt/$maxAttempts) — retrying in $([Math]::Round($backoff,1))s")
-        Start-Sleep -Seconds $backoff
-    }
+try {
+    $response = Invoke-OpenAiCompletion -Uri "$openAiBaseUrl/chat/completions" -Key $env:OPENAI_API_KEY -Body ([System.Text.Encoding]::UTF8.GetBytes($requestBody))
+}
+catch {
+    Write-Error $_.Exception.Message
+    exit 1
 }
 
 if (-not $response) {
@@ -288,6 +311,28 @@ if ($UsageSidecarPath -and $response.usage) {
         Set-Content -LiteralPath $UsageSidecarPath -Encoding utf8 -NoNewline
 }
 
+function Send-ObservatoryPost([string] $Uri, [string] $Body) {
+    # Invoke-RestMethod -TimeoutSec bounds only the headers; this token bounds the whole post, body included.
+    $client = [System.Net.Http.HttpClient]::new()
+    $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
+    $cts = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(5))
+    try {
+        $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, $Uri)
+        $null = $request.Headers.TryAddWithoutValidation('X-Observatory-Key', $env:OBSERVATORY_API_KEY)
+        $request.Content = [System.Net.Http.StringContent]::new($Body, [System.Text.Encoding]::UTF8, 'application/json')
+        $response = $client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token).GetAwaiter().GetResult()
+        $null = $response.Content.ReadAsStringAsync($cts.Token).GetAwaiter().GetResult()
+        $null = $response.EnsureSuccessStatusCode()
+    }
+    catch {
+        throw ($cts.IsCancellationRequested ? 'no complete Observatory response within 5s' : $_.Exception.GetBaseException().Message)
+    }
+    finally {
+        $cts.Dispose()
+        $client.Dispose()
+    }
+}
+
 # --- Observatory telemetry (fire-and-forget) --------------------------------
 # Usage is in the response body directly -- no post-hoc session-state sweep.
 # Reasoning tokens (o1/o3/o4) are stored in cacheWriteTokens by convention,
@@ -313,16 +358,8 @@ if ($env:OBSERVATORY_API_KEY -and $env:OBSERVATORY_URL -and $response.usage) {
             } | ConvertTo-Json -Compress)
         } | ConvertTo-Json -Compress
 
-        try {
-            Invoke-RestMethod `
-                -Uri "$observatoryUrl/api/events" `
-                -Method Post `
-                -ContentType 'application/json' `
-                -Headers @{ 'X-Observatory-Key' = $env:OBSERVATORY_API_KEY } `
-                -Body $obsBody `
-                -TimeoutSec 5 `
-                -ErrorAction SilentlyContinue | Out-Null
-        } catch { }
+        # Telemetry is best-effort: a failed post must never fail the review.
+        try { Send-ObservatoryPost -Uri "$observatoryUrl/api/events" -Body $obsBody } catch { }
     }
 }
 

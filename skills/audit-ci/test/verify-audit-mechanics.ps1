@@ -816,6 +816,15 @@ jobs:
     # only mentions merge-base in a comment or an echo, nor one without errexit.
     Write-Fixture $releasePath $release.Replace($shipStep, $scriptStep.Replace('FETCH_HEAD', 'FETCH_HEAD || true')) $release
     Assert-ContractFails 'A masked ancestry script call was accepted (B4)' 'masks its ancestry script'
+    # Errexit turned off before the call lets a later command's status replace the script's failure.
+    $errexitOffStep = $scriptStep.Replace('          ./scripts/', "          set +e`n          ./scripts/")
+    Write-Fixture $releasePath $release.Replace($shipStep, $errexitOffStep + "          echo done`n") $release
+    Assert-ContractFails 'A caller that turns errexit off before the ancestry script and runs a command after it was accepted (code review)' 'turns errexit off before its ancestry script'
+    # ...but the call as the step's last command, or errexit turned off only after it, still propagates.
+    Write-Fixture $releasePath $release.Replace($shipStep, $errexitOffStep) $release
+    $null = Invoke-ContractPasses 'An ancestry script call that is the step''s last command was refused for errexit off (code review)'
+    Write-Fixture $releasePath $release.Replace($shipStep, $scriptStep + "          set +e`n          echo done`n") $release
+    $null = Invoke-ContractPasses 'Errexit turned off only after the ancestry script call was refused (code review)'
     Write-Fixture $releasePath $release.Replace($shipStep, $scriptStep) $release
     foreach ($weak in @(
             "#!/usr/bin/env bash`necho trusted`n",
@@ -837,14 +846,21 @@ jobs:
             "#!/usr/bin/env bash`nset -euo pipefail`ncode=0`nif ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n  exit `"`$code`"`nfi`n",
             "#!/usr/bin/env bash`nset -euo pipefail`nif ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n  exit `"`$unset`"`nfi`n",
             "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    return 1`n  fi`n}`necho never called`n",
-            "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    return 1`n  fi`n}`ncheck `"`$2`" `"`$1`"`n")) {
+            "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    return 1`n  fi`n}`ncheck `"`$2`" `"`$1`"`n",
+            # A function nobody calls never runs, whichever failure statement its block holds.
+            "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    exit 1`n  fi`n}`necho never called`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`nfailure=1`ncheck() {`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    exit `"`$failure`"`n  fi`n}`necho never called`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    false`n  fi`n}`necho never called`n")) {
         [IO.File]::WriteAllText($releaseScript, $weak)
         Assert-ContractFails "An ancestry script that does not bind or enforce merge-base was accepted (B4 review): $($weak -replace "`n", ' | ')" 'never runs git merge-base --is-ancestor fail-closed'
     }
     foreach ($strong in @(
             "#!/usr/bin/env bash`nset -euo pipefail`nfailure=1`nif ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n  exit `"`$failure`"`nfi`n",
             "#!/usr/bin/env bash`nset -euo pipefail`nif ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n  false`nfi`n",
-            "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    return 1`n  fi`n}`ncheck `"`$1`" `"`$2`"`n")) {
+            "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    return 1`n  fi`n}`ncheck `"`$1`" `"`$2`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    exit 1`n  fi`n}`ncheck `"`$@`"`n",
+            # `-o` takes the next word as an option name, so these set no positional parameters.
+            "#!/usr/bin/env bash`nset -o errexit -o pipefail`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n")) {
         [IO.File]::WriteAllText($releaseScript, $strong)
         $null = Invoke-ContractPasses "A fail-closed ancestry script was refused (B4 review): $($strong -replace "`n", ' | ')"
     }
@@ -855,6 +871,18 @@ jobs:
     $null = Invoke-ContractPasses 'A positional, peeled release-eligibility script was refused (B4 review)'
     Write-Fixture $releasePath $release.Replace($shipStep, $scriptStep.Replace('./scripts/assert-release.sh "$GITHUB_SHA" FETCH_HEAD', './scripts/assert-release.sh "$GITHUB_SHA" "$GITHUB_WORKSPACE" FETCH_HEAD')) $release
     Assert-ContractFails 'A release-eligibility script given the SHA in the wrong position was accepted (B4 review)' 'never runs git merge-base --is-ancestor fail-closed'
+    # After `set --` or `shift`, $1 and $2 hold whatever the script put there, not the call's
+    # SHA and FETCH_HEAD, however the merge-base line spells them.
+    Write-Fixture $releasePath $release.Replace($shipStep, $scriptStep) $release
+    foreach ($rebound in @(
+            "#!/usr/bin/env bash`nset -euo pipefail`nset -- HEAD HEAD`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`nset --`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`nset -e HEAD HEAD`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`nshift`ngit merge-base --is-ancestor `"`$1`" `"`$2`"`n",
+            "#!/usr/bin/env bash`nset -euo pipefail`ncheck() {`n  shift`n  if ! git merge-base --is-ancestor `"`$1`" `"`$2`"; then`n    return 1`n  fi`n}`ncheck `"`$@`"`n")) {
+        [IO.File]::WriteAllText($releaseScript, $rebound)
+        Assert-ContractFails "An ancestry script that rebinds its positional parameters was accepted (code review): $($rebound -replace "`n", ' | ')" 'never runs git merge-base --is-ancestor fail-closed'
+    }
     [IO.File]::WriteAllText($releasePath, $release.Replace("`r`n", "`n"))
     Invoke-ApprovalGit -C $repo rm --cached --quiet -f scripts/assert-release.sh
     [IO.File]::WriteAllText($policyFile, $policyOriginal)
@@ -868,12 +896,26 @@ jobs:
     $null = Invoke-ContractPasses 'A --blame-hang-timeout on a backslash continuation line was reported missing (B5)'
     Write-Fixture $workflowPath $workflow.Replace("      - run: |`n$testLine", "      - run: >-`n          dotnet test Example.sln`n          --blame-hang-timeout 30s") $workflow
     $null = Invoke-ContractPasses 'A --blame-hang-timeout in a folded run block was reported missing (B5)'
+    # YAML keeps the line breaks around a MORE-indented line of a folded block, so that flag is its own command.
+    Write-Fixture $workflowPath $workflow.Replace("      - run: |`n$testLine", "      - run: >-`n          dotnet test Example.sln`n            --blame-hang-timeout 30s") $workflow
+    Assert-ContractFails 'A more-indented flag in a folded run block was folded onto the command above it (code review)' 'has no per-test timeout'
+    # An indentation indicator fixes the block's indentation, here column 8 + 2.
+    Write-Fixture $workflowPath $workflow.Replace("      - run: |`n$testLine", "      - run: >2`n          dotnet test Example.sln`n            --blame-hang-timeout 30s") $workflow
+    Assert-ContractFails 'A more-indented flag in a >2 folded run block was folded onto the command above it (code review)' 'has no per-test timeout'
+    # The indicator is what makes a more-indented FIRST line legal; inferring the indentation from that line folded the flag below it onto it.
+    Write-Fixture $workflowPath $workflow.Replace("      - run: |`n$testLine", "      - run: >2`n            dotnet test Example.sln`n          --blame-hang-timeout 30s") $workflow
+    Assert-ContractFails 'A flag after a more-indented first line of a >2 folded run block was folded onto it (code review)' 'has no per-test timeout'
+    Write-Fixture $workflowPath $workflow.Replace("      - run: |`n$testLine", "      - run: >2`n          dotnet test Example.sln`n          --blame-hang-timeout 30s") $workflow
+    $null = Invoke-ContractPasses 'A --blame-hang-timeout in a >2 folded run block at the block indentation was reported missing (code review)'
     # A backslash followed by a space escapes the space; only a FINAL backslash continues.
     Write-Fixture $workflowPath $workflow.Replace($testLine, "          dotnet test Example.sln \ `n            --blame-hang-timeout 30s") $workflow
     Assert-ContractFails 'A backslash followed by trailing whitespace was read as a continuation (B5 review)' 'has no per-test timeout'
     # A blank line after the backslash ends the command, so the flag below it is not on it.
     Write-Fixture $workflowPath $workflow.Replace($testLine, "          dotnet test Example.sln \`n`n            --blame-hang-timeout 30s") $workflow
     Assert-ContractFails 'A flag separated from its continued command by a blank line was credited to it (B5)' 'has no per-test timeout'
+    # A comment line ends it too: bash drops the backslash-newline pair, not the comment's own newline.
+    Write-Fixture $workflowPath $workflow.Replace($testLine, "          dotnet test Example.sln \`n          # explanation`n            --blame-hang-timeout 30s") $workflow
+    Assert-ContractFails 'A flag separated from its continued command by a comment line was credited to it (code review)' 'has no per-test timeout'
     # B8: an MTP repository (global.json test.runner) has no per-test flag to require.
     $globalJson = Join-Path $repo 'global.json'
     Write-Fixture $workflowPath $workflow.Replace(' --blame-hang-timeout 30s', '') $workflow
@@ -1300,6 +1342,15 @@ jobs:
         if (-not $skill.Contains($required, [StringComparison]::OrdinalIgnoreCase)) {
             throw "audit-ci guidance is missing required contract text: $required"
         }
+    }
+    # A bare `gh repo view` answers for the current repository or GH_REPO, not the audited one.
+    $evaluation = Get-Content -LiteralPath (Join-Path $skillRoot 'references/evaluation.md') -Raw
+    if (-not $evaluation.Contains('gh repo view <owner>/<name> --json visibility') -or $evaluation.Contains('gh repo view --json visibility')) {
+        throw 'evaluation.md must read -Visibility from the audited repository by owner/name, not from a bare gh repo view'
+    }
+    # scaffold-ci calls an unmeasured envelope "never a pass" and an MTP job "unmeasured, not clean".
+    if ($evaluation -match 'Four results are passes' -or -not $evaluation.Contains('coverage gaps, not passes')) {
+        throw 'evaluation.md labels NOT_MEASURED cost evidence or MtpJobsWithoutPerTestCeiling a pass, not a coverage gap reported as unmeasured'
     }
 
     # The permitted-difference scope must bind BOTH alternatives to the start of the line.

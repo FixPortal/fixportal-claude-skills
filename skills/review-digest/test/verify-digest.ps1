@@ -444,6 +444,10 @@ try {
     $copyTip = CommitFilesAt $copies @{ '.github/scripts/check.py' = 'canonical v1'; 'src/App.cs' = 'app'; '.github/canonical-assets.json' = $copyManifest } 'adopt canonical assets' '2026-01-01'
     $null = CommitFilesAt $copies @{ '.github/scripts/check.py' = 'canonical v2'; '.github/scripts/extra.py' = 'canonical extra'; '.github/scripts/own.py' = 'local edit' } 're-sync canonical assets' '2026-01-05'
     RunIndex 'copies' '20260102T000000Z' @('date: 2026-01-02', 'scope-kind: repository', "target: $empty..$copyTip")
+    # A repository whose only source is a canonical copy, with no review record, has nothing of its own to queue.
+    $copyOnlyRepos = Join-Path $root 'copyonly-repos'
+    $copyOnly = NewRepo $copyOnlyRepos 'copyonly'
+    $null = CommitFilesAt $copyOnly @{ '.github/scripts/check.py' = 'canonical v1'; '.github/canonical-assets.json' = $copyManifest } 'adopt canonical assets' '2026-01-01'
 
     $data = Join-Path $root 'data.json'
     # Scope comes from an estate file, so its paths, vault root and exemptions are all exercised.
@@ -537,7 +541,28 @@ try {
         Check ((@($cp.canonicalCopies) -join ',') -eq '.github/scripts/check.py,.github/scripts/extra.py') "verbatim canonical copies are listed, a locally edited one is not: $(@($cp.canonicalCopies) -join ',')"
         Check (@(@($cp.reviewCoverage)[0].changedFiles) -notcontains '.github/scripts/check.py' -and $cp.git.sinceReviewFiles -eq 0) "a re-synced canonical copy is not drift: $(ConvertTo-Json @($cp.reviewCoverage)[0].changedFiles -Compress)"
         Check ((@($cp.newSource) -join ',') -eq '.github/scripts/own.py' -and $cp.queue -eq 'new-source' -and $cp.score -eq 1) "a new canonical copy is not new source, a locally edited asset is: $(@($cp.newSource) -join ','), queue $($cp.queue), score $($cp.score)"
+        $copyReport = Join-Path $root 'copy.md'
+        & pwsh -NoProfile -File (Join-Path $skill 'write-report.ps1') -DataFile $copyData -OutFile $copyReport | Out-Null
+        Check ((Get-Content -LiteralPath $copyReport -Raw).Contains('2 verbatim canonical copies not counted here')) 'two canonical copies are counted and reported in the plural'
     } else { Check $false "collector failed on the canonical-copy fixture: exit $copyExit" }
+
+    $copyOnlyData = Join-Path $root 'copyonly-data.json'
+    $copyOnlyExit = Invoke-CollectorBounded @('-Path', $copyOnlyRepos, '-VaultRoot', $vault, '-OutFile', $copyOnlyData, '-CanonicalRepo', $canonSource)
+    if ($copyOnlyExit -eq 0) {
+        $co = @(Get-Content -LiteralPath $copyOnlyData -Raw | ConvertFrom-Json)[0]
+        Check ($co.hasTrackedSource -and (@($co.canonicalCopies) -join ',') -eq '.github/scripts/check.py' -and $co.queue -eq 'none' -and $co.score -eq 0) "copy-only repository without a usable review is not queued: queue $($co.queue), score $($co.score), copies $(@($co.canonicalCopies) -join ',')"
+        $copyOnlyReport = Join-Path $root 'copyonly.md'
+        & pwsh -NoProfile -File (Join-Path $skill 'write-report.ps1') -DataFile $copyOnlyData -OutFile $copyOnlyReport | Out-Null
+        if ($LASTEXITCODE) { throw 'writer failed on the copy-only fixture' }
+        Check ((Get-Content -LiteralPath $copyOnlyReport -Raw).Contains('1 verbatim canonical copy not counted here')) 'a single canonical copy is reported in the singular'
+    } else { Check $false "collector failed on the copy-only fixture: exit $copyOnlyExit" }
+    $null = CommitFilesAt $copyOnly @{ 'src/Own.cs' = 'own' } 'add local source' '2026-01-02'
+    $copyOnlyData2 = Join-Path $root 'copyonly-data2.json'
+    $copyOnlyExit2 = Invoke-CollectorBounded @('-Path', $copyOnlyRepos, '-VaultRoot', $vault, '-OutFile', $copyOnlyData2, '-CanonicalRepo', $canonSource)
+    if ($copyOnlyExit2 -eq 0) {
+        $co2 = @(Get-Content -LiteralPath $copyOnlyData2 -Raw | ConvertFrom-Json)[0]
+        Check ($co2.queue -eq 'no-usable-review' -and $co2.score -eq 1) "one local source file restores no-usable-review: queue $($co2.queue), score $($co2.score)"
+    } else { Check $false "collector failed on the copy-only plus local source fixture: exit $copyOnlyExit2" }
 
     # CX07: a scan path that is not a folder stops the collector with that reason.
     $missingOut = @(& pwsh -NoProfile -File (Join-Path $skill 'collect.ps1') -Path (Join-Path $root 'no-such-folder') -VaultRoot $vault -OutFile (Join-Path $root 'missing.json') 2>&1)
@@ -689,6 +714,9 @@ try {
     Check ($md.Contains('### Coverage waived') -and $md -match 'predates the base\.\.tip contract') 'the waived record gets its own heading and its stated reason reaches the digest'
     $renamedSection = [regex]::Match($md, '(?s)\n## renamedscope\r?\n.*?(?=\n## |\z)').Value
     Check ($renamedSection.Contains('Reviewed-paths: src/New.cs') -and -not $renamedSection.Contains('Reviewed-paths: src/Old.cs') -and $renamedSection.Contains('Declared scope of that review (provenance): src/Old.cs')) "AR-5: a follow-up prompt names the renamed file, and the declared path is provenance only: $renamedSection"
+    $emptyGitSection = [regex]::Match($md, '(?s)\n## emptygit\r?\n.*?(?=\n## |\z)').Value
+    Check ($emptyGitSection.Contains('Collector error') -and $emptyGitSection -notmatch 'canonical cop') "a collector-error row claims no excluded canonical copies: $emptyGitSection"
+    Check ($md -notmatch '(?m)^\d+ verbatim canonical cop') 'rows with an empty canonicalCopies array print no copy line'
     $widgetSection = [regex]::Match($md, '(?s)\n## widget\r?\n.*?(?=\n## |\z)').Value
     Check ($widgetSection -match '(?s)Older uncovered source, not queued.*?- src/Billing/AlreadyFixed\.cs') 'X3: a new-source row lists the older uncovered source it leaves unqueued'
     $manySection = [regex]::Match($md, '(?s)\n## manynew\r?\n.*?(?=\n## |\z)').Value

@@ -603,21 +603,43 @@ else {
         $baseDiffArgs = @('-U6', $base)
         $resolvedTargetIdentity = "branch:$base..$((& git -C $RepoPath rev-parse HEAD).Trim())"
     }
+}
 
-    # A host carrying the driver without the helper excludes nothing.
-    if (-not $IncludeCanonicalCopies -and (Test-Path -LiteralPath (Join-Path $scriptDir 'canonical-copies.ps1'))) {
-        # A tree-to-tree target is judged at the commit it ends on; any other target reads the
-        # working tree, where an uncommitted edit to a copy puts it back in review.
-        $copyArgs = @{ RepoPath = $RepoPath }
-        if ($isAudit) { $copyArgs.Commit = 'HEAD' }
-        elseif ($isTreeToTree) { $copyArgs.Commit = @($targetRevisions | Where-Object { $_ -notmatch '^\^' })[0] }
-        if ($CanonicalRepo) { $copyArgs.CanonicalRepo = $CanonicalRepo }
-        $canonicalCopies = @(& (Join-Path $scriptDir 'canonical-copies.ps1') @copyArgs)
-        if ($canonicalCopies.Count) {
-            Write-Host "Leaving $($canonicalCopies.Count) verbatim canonical cop$(if ($canonicalCopies.Count -eq 1) { 'y' } else { 'ies' }) out of the diff (reviewed in their source repository): $($canonicalCopies -join ', ')"
-            $scopeSpec = @(if ($Pathspec) { $Pathspec } else { '.' }) + @($canonicalCopies | ForEach-Object { ":(exclude,top,literal)$_" })
+# A host carrying the driver without the helper excludes nothing.
+if (-not $IncludeCanonicalCopies -and (Test-Path -LiteralPath (Join-Path $scriptDir 'canonical-copies.ps1'))) {
+    # A tree-to-tree target is judged at the commit it ends on, a PR at its head commit; any
+    # other target reads the working tree, where an uncommitted edit to a copy puts it back in review.
+    $copyArgs = @{ RepoPath = $RepoPath }
+    if ($isPR) {
+        $prHead = "$(& gh pr view $Target --repo $repoSlug.Groups[1].Value --json headRefOid --jq .headRefOid 2>$null)".Trim()
+        if ($prHead -notmatch '^[0-9a-f]{40,64}$') { $prHead = '' }
+        if ($prHead -and -not (& git -C $RepoPath rev-parse --verify --quiet "$prHead^{commit}" 2>$null)) {
+            $null = & git -C $RepoPath fetch --quiet --no-tags origin "refs/pull/$Target/head" 2>$null
         }
+        if ($prHead -and (& git -C $RepoPath rev-parse --verify --quiet "$prHead^{commit}" 2>$null)) { $copyArgs.Commit = $prHead }
+        else { Write-Warning "PR #$Target's head commit could not be read locally; verbatim canonical copies stay in the diff." }
     }
+    elseif ($isAudit) { $copyArgs.Commit = 'HEAD' }
+    elseif ($isTreeToTree) { $copyArgs.Commit = @($targetRevisions | Where-Object { $_ -notmatch '^\^' })[0] }
+    if ($CanonicalRepo) { $copyArgs.CanonicalRepo = $CanonicalRepo }
+    # A PR whose head is unreadable has no tree to prove copies against.
+    if (-not $isPR -or $copyArgs.Commit) { $canonicalCopies = @(& (Join-Path $scriptDir 'canonical-copies.ps1') @copyArgs) }
+    if ($canonicalCopies.Count) {
+        Write-Host "Leaving $($canonicalCopies.Count) verbatim canonical cop$(if ($canonicalCopies.Count -eq 1) { 'y' } else { 'ies' }) out of the diff (reviewed in their source repository): $($canonicalCopies -join ', ')"
+        $scopeSpec = @(if ($Pathspec) { $Pathspec } else { '.' }) + @($canonicalCopies | ForEach-Object { ":(exclude,top,literal)$_" })
+    }
+}
+if ($isPR) {
+    # gh pr diff takes no pathspec, so a copy's file section is dropped from its output instead.
+    $kept = [Collections.Generic.List[object]]::new()
+    $skip = $false
+    foreach ($line in @($raw)) {
+        if ("$line" -cmatch '^diff --git ') { $skip = ("$line" -cmatch '^diff --git a/(.+) b/\1$') -and ($canonicalCopies -ccontains $Matches[1]) }
+        if (-not $skip) { $kept.Add($line) }
+    }
+    $raw = $kept.ToArray()
+}
+else {
     $diffArgs = if ($scopeSpec) { $baseDiffArgs + @('--') + $scopeSpec } else { $baseDiffArgs }
     $raw = (& git -C $RepoPath diff @diffArgs 2>$null)
     if ($LASTEXITCODE -ne 0) { Die "git diff failed:`n$raw" }

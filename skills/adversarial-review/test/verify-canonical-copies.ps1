@@ -35,7 +35,7 @@ function Commit-All([string] $Repo, [string] $Message) {
 function New-Repo([string] $Name, [string] $Origin) {
     $path = Join-Path $root $Name
     New-Item -ItemType Directory -Path $path | Out-Null
-    $null = Invoke-Git $path @('init', '-q')
+    $null = Invoke-Git $path @('init', '-q', '-b', 'main')
     if ($Origin) { $null = Invoke-Git $path @('remote', 'add', 'origin', $Origin) }
     $path
 }
@@ -92,6 +92,23 @@ try {
     Assert-Copies 'the committed tree is unaffected by that edit' (Get-Copies $consumer @('-Commit', 'HEAD', '-CanonicalRepo', $canon)) @('.github/scripts/check.py')
     $null = Invoke-Git $consumer @('checkout', '-q', '--', '.github/scripts/check.py')
 
+    # The fixture has no origin/HEAD. The default branch is then main or master, never whatever
+    # the canonical checkout has checked out: here a branch whose content never merged.
+    $null = Invoke-Git $canon @('switch', '-q', 'unmerged')
+    Assert-Copies 'a canonical checkout left on an unmerged branch still proves against main' `
+        (Get-Copies $consumer @('-Commit', 'HEAD', '-CanonicalRepo', $canon)) @('.github/scripts/check.py')
+    $null = Invoke-Git $canon @('branch', '-m', 'main', 'trunk')
+    Assert-Copies 'with no origin/HEAD, main or master no branch is provably canonical' `
+        (Get-Copies $consumer @('-Commit', 'HEAD', '-CanonicalRepo', $canon)) @()
+    $null = Invoke-Git $canon @('update-ref', 'refs/remotes/origin/trunk', 'trunk')
+    $null = Invoke-Git $canon @('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
+    Assert-Copies 'origin/HEAD names the default branch' `
+        (Get-Copies $consumer @('-Commit', 'HEAD', '-CanonicalRepo', $canon)) @('.github/scripts/check.py')
+    $null = Invoke-Git $canon @('symbolic-ref', '--delete', 'refs/remotes/origin/HEAD')
+    $null = Invoke-Git $canon @('update-ref', '-d', 'refs/remotes/origin/trunk')
+    $null = Invoke-Git $canon @('branch', '-m', 'trunk', 'main')
+    $null = Invoke-Git $canon @('switch', '-q', 'main')
+
     # The canonical repository reviews its own assets: nothing is a copy there.
     Write-File $canon '.github/scripts/check.py' "print('v2')`n"
     Write-Manifest $canon 'Acme/canon' @(, @('.github/scripts/check.py', $true))
@@ -128,7 +145,36 @@ try {
     $output = & pwsh -NoProfile -File $spine -Target 'HEAD~1..HEAD' -RepoPath $consumer -ManifestPath $manifest -WorkDir $workB -CanonicalRepo $canon -IncludeCanonicalCopies 2>&1 | Out-String
     if ($LASTEXITCODE -ne 5) { throw "-IncludeCanonicalCopies must keep the copy in the diff (expected the exit-5 identity check), got $LASTEXITCODE`n$output" }
 
-    'canonical-copies OK - copies proven against the canonical default branch; the driver excludes them unless told otherwise'
+    # A PR target, offline: a gh stub first on PATH serves that same change as the PR diff and the
+    # consumer's HEAD as the PR head. Both work dirs plant a foreign status.json, so a copy left in
+    # the diff stops at the exit-5 identity check instead of reaching a reviewer.
+    $bin = Join-Path $root 'bin'
+    New-Item -ItemType Directory -Path $bin | Out-Null
+    $prDiff = Join-Path $root 'pr.diff'
+    [IO.File]::WriteAllText($prDiff, ((Invoke-Git $consumer @('diff', 'HEAD~1', 'HEAD')) -join "`n") + "`n")
+    $prHead = "$(Invoke-Git $consumer @('rev-parse', 'HEAD'))".Trim()
+    Set-Content -LiteralPath (Join-Path $bin 'gh.ps1') -Value "if (`$args[1] -eq 'diff') { Get-Content -LiteralPath '$prDiff' } else { '$prHead' }; exit 0"
+    $savedPath = $env:PATH
+    $env:PATH = $bin + [IO.Path]::PathSeparator + $env:PATH
+    try {
+        $workC = Join-Path $root 'work-c'
+        New-Item -ItemType Directory -Path $workC | Out-Null
+        Write-PreflightFixture -Dir $workC -ManifestPath $manifest
+        '{"runIdentity":"different-run"}' | Set-Content -LiteralPath (Join-Path $workC 'status.json') -Encoding utf8
+        $output = & pwsh -NoProfile -File $spine -Target '7' -RepoPath $consumer -ManifestPath $manifest -WorkDir $workC -CanonicalRepo $canon 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 3) { throw "a PR holding only a canonical copy must exit 3 (nothing to review), got $LASTEXITCODE`n$output" }
+        if ($output -notmatch 'canonical cop' -or $output -notmatch [regex]::Escape('.github/scripts/check.py')) { throw "the PR exit must name the excluded canonical copy`n$output" }
+
+        $workD = Join-Path $root 'work-d'
+        New-Item -ItemType Directory -Path $workD | Out-Null
+        Write-PreflightFixture -Dir $workD -ManifestPath $manifest
+        '{"runIdentity":"different-run"}' | Set-Content -LiteralPath (Join-Path $workD 'status.json') -Encoding utf8
+        $output = & pwsh -NoProfile -File $spine -Target '7' -RepoPath $consumer -ManifestPath $manifest -WorkDir $workD -CanonicalRepo $canon -IncludeCanonicalCopies 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 5) { throw "-IncludeCanonicalCopies must keep the copy in a PR diff (expected the exit-5 identity check), got $LASTEXITCODE`n$output" }
+    }
+    finally { $env:PATH = $savedPath }
+
+    'canonical-copies OK - copies proven against the canonical default branch; the driver excludes them from range and PR targets unless told otherwise'
 }
 finally {
     foreach ($dir in $owned) { Remove-OwnedTempTree -Path $dir }

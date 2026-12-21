@@ -17,6 +17,8 @@ $probe.Stop()
 $baseUrl = [UriBuilder]::new('http', 'localhost', $port).Uri.AbsoluteUri.TrimEnd('/')
 $listener.Prefixes.Add("$baseUrl/")
 $requests = [System.Collections.Generic.List[object]]::new()
+$held = [System.Collections.Generic.List[object]]::new()
+$script:stallBody = $false
 function Invoke-TestProcess([string] $script, [string[]] $arguments) {
     $start = [System.Diagnostics.ProcessStartInfo]::new('pwsh')
     $start.UseShellExecute = $false
@@ -35,14 +37,26 @@ function Invoke-TestProcess([string] $script, [string[]] $arguments) {
                 $requests.Add(@{ path = $context.Request.Url.AbsolutePath; key = $context.Request.Headers['X-Observatory-Key']; body = ($reader.ReadToEnd() | ConvertFrom-Json -AsHashtable) })
                 $reader.Dispose()
                 $context.Response.StatusCode = 200
-                $context.Response.Close()
+                if ($script:stallBody) {
+                    # Headers and one byte of a declared 1000-byte body go out; the rest is withheld until the child exits.
+                    $context.Response.ContentLength64 = 1000
+                    $context.Response.OutputStream.Write([byte[]]@(123), 0, 1)
+                    $context.Response.OutputStream.Flush()
+                    $held.Add($context)
+                } else {
+                    $context.Response.Close()
+                }
                 $script:pending = $listener.GetContextAsync()
             }
             if ($timer.Elapsed.TotalSeconds -gt 30) { $process.Kill($true); throw 'Test child timed out' }
             Start-Sleep -Milliseconds 20
         }
         return @{ code = $process.ExitCode; output = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult() }
-    } finally { $process.Dispose() }
+    } finally {
+        $process.Dispose()
+        foreach ($context in $held) { $context.Response.Abort() }
+        $held.Clear()
+    }
 }
 function Assert-Body($actual, $wanted) {
     # Recursively canonicalise object keys; preserve array order and scalar types.
@@ -103,7 +117,17 @@ try {
     $requests.Clear()
     $result = Invoke-TestProcess $aggregate $aggregateArgs
     if ($result.code -ne 0 -or ($requests.path -join ',') -ne '/api/adversarial-review/runs,/api/adversarial-review/runs') { throw 'Legacy verdict changed behavior' }
-    Write-Host 'PASS: contract body, auth, unset environment, absent findings, all enums, aggregate order and legacy verdict'
+    # A stalled response body must cost each emitter at most its 5s budget, then fail as reported; the
+    # child's 30s kill turns an unbounded read into 'Test child timed out' instead of a hang.
+    $script:stallBody = $true
+    @{ findings = $expected.findings } | ConvertTo-Json -Depth 20 | Set-Content $verdictPath
+    $result = Invoke-TestProcess $emitter $argsForEmit
+    if ($result.code -eq 0 -or $result.output -notmatch 'Observatory findings emit failed: no complete Observatory response within 5s') { throw "A stalled findings post must fail within its 5s budget: $($result.output)" }
+    $telemetryArgs = @('-RunId', $expected.runId, '-Reviewer', 'openai', '-Role', 'reviewer', '-Model', 'gpt-6-astra', '-IssuesRaised', '1', '-IssuesAccepted', '0')
+    $result = Invoke-TestProcess (Join-Path $PSScriptRoot '../emit-review-telemetry.ps1') $telemetryArgs
+    if ($result.code -eq 0 -or $result.output -notmatch 'Observatory emit failed \[openai/reviewer\]: no complete Observatory response within 5s') { throw "A stalled run post must fail within its 5s budget: $($result.output)" }
+    $script:stallBody = $false
+    Write-Host 'PASS: contract body, auth, unset environment, absent findings, all enums, aggregate order, legacy verdict and stalled-body budget'
 } finally {
     $listener.Close()
     $env:OBSERVATORY_URL = $savedUrl

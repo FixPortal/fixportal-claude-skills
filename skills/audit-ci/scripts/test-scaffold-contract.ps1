@@ -155,7 +155,9 @@ function Get-Steps([string[]] $job) {
     $steps = @()
     for ($i = 0; $i -lt $starts.Count; $i++) {
         $end = if ($i + 1 -lt $starts.Count) { $starts[$i + 1] } else { $job.Count }
-        $block = @($job[$starts[$i]..($end - 1)] | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+        # A comment line becomes a blank line, not nothing: its newline still ends a backslash-continued
+        # shell command, and dropping it joined the next line onto that command.
+        $block = @($job[$starts[$i]..($end - 1)] | ForEach-Object { if ($_ -match '^\s*#') { '' } else { $_ } }) -join "`n"
         $steps += $block
     }
     $steps
@@ -191,19 +193,28 @@ function Get-StepCommands([string] $step) {
         if ($inline -and $inline -notmatch "^$BlockScalarHeader$") { return @($inline) }
         # Trailing whitespace is kept until continuations are read: in bash a backslash continues
         # the line only when it is the LAST character, so `\ ` escapes a space and ends the command.
-        $body = @($lines[($i + 1)..($lines.Count - 1)] | ForEach-Object { $_.TrimStart() })
+        $body = @($lines[($i + 1)..($lines.Count - 1)])
         # A FOLDED body (`run: >`) reaches the shell as one line per paragraph: YAML joins its
         # lines with spaces and only a blank line separates them. Read line by line, a
         # `dotnet test` whose `--timeout` sat on the second line counted as having none.
+        # A line indented MORE than the block is not folded: YAML keeps the line break on both
+        # sides of it, so a deeper `--blame-hang-timeout` is its own shell command.
         if ($inline.StartsWith('>')) {
+            $firstContent = @($body | Where-Object { $_.Trim() }) | Select-Object -First 1
+            $blockIndent = if ($inline -match '^>[+-]?(?<n>[0-9])') { $lines[$i].IndexOf('run:') + [int] $Matches.n }
+                elseif ($firstContent) { $firstContent.Length - $firstContent.TrimStart().Length } else { 0 }
             $paragraphs = [Collections.Generic.List[string]]::new()
             $current = [Collections.Generic.List[string]]::new()
+            $previousDeeper = $false
             foreach ($line in $body + '') {
-                if ($line.Trim()) { $current.Add($line.TrimEnd()); continue }
-                if ($current.Count) { $paragraphs.Add($current -join ' '); $current.Clear() }
+                $deeper = $line.Trim() -and ($line.Length - $line.TrimStart().Length) -gt $blockIndent
+                if ($current.Count -and (-not $line.Trim() -or $deeper -or $previousDeeper)) { $paragraphs.Add($current -join ' '); $current.Clear() }
+                if ($line.Trim()) { $current.Add($line.Trim()) }
+                $previousDeeper = $deeper
             }
             $body = @($paragraphs)
         }
+        else { $body = @($body | ForEach-Object { $_.TrimStart() }) }
         # A trailing backslash continues the shell command on the next line.
         $commands = [Collections.Generic.List[string]]::new()
         $pending = ''
@@ -356,11 +367,12 @@ $ancestryScripts = [Collections.Generic.List[string]]::new()
 #   - no `||` on a merge-base line;
 #   - merge-base operands that resolve to the tagged commit and the fetched mainline: the
 #     call's `"$GITHUB_SHA"` (or peeled) and `FETCH_HEAD` arguments, by position, through
-#     single-assignment variables and `git rev-parse "<x>^{commit}"`, or those two directly;
+#     single-assignment variables and `git rev-parse "<x>^{commit}"`, or those two directly,
+#     with no `shift` or `set` argument list anywhere to rebind those positions;
 #   - either a bare top-level `git merge-base --is-ancestor A B` line, or an
 #     `if ! git merge-base --is-ancestor A B; then` block whose body fails: `exit N` or
-#     `exit "$v"` with a non-zero literal, `false`, or `return N` inside a function that a
-#     top-level line calls.
+#     `exit "$v"` with a non-zero literal, `false`, or `return N` inside a function. A block
+#     inside a function counts only when a top-level line calls that function.
 # A mention in a comment or an echo is not a check.
 function Get-ShellWords([string] $text) {
     @([regex]::Matches($text, '"[^"]*"|''[^'']*''|\S+') | ForEach-Object Value)
@@ -387,6 +399,21 @@ function Test-AncestryScriptBody([string] $text, [string] $callArguments) {
     if (-not @($lines | Where-Object { $_ -match '^set -(?:[a-z]*e[a-z]*)(?:\s|$)' -or $_ -match '^set -o errexit\b' }).Count) { return $false }
     if (@($lines | Where-Object { $_ -match '^set \+[a-z]*e' -or $_ -match '^set \+o errexit\b' -or $_ -match '(?:^|[\s;])set \+(?:[a-z]*e|o errexit)' }).Count) { return $false }
     if (@($lines | Where-Object { $_ -match 'merge-base --is-ancestor' -and $_ -match '\|\|' }).Count) { return $false }
+    # `shift` or `set` with arguments rebinds $1, $2, ... and the call positions below would no
+    # longer describe them, so any rebinding is refused rather than modelled.
+    $commandStart = '(?:^|[;&|({]|\b(?:then|do|else|eval|builtin|command))\s*'
+    foreach ($line in $lines) {
+        if ($line -match "${commandStart}shift\b") { return $false }
+        foreach ($set in [regex]::Matches($line, "${commandStart}set\b(?<args>[^;&|)]*)")) {
+            $optionArgument = $false
+            foreach ($word in @(Get-ShellWords $set.Groups['args'].Value)) {
+                if ($optionArgument) { $optionArgument = $false; continue }
+                # `--`, a lone `-` and any non-option word all start the new positional list.
+                if ($word -notmatch '^[-+][A-Za-z]+$') { return $false }
+                $optionArgument = $word.Contains('o')
+            }
+        }
+    }
     # Positions the CALL gave the tagged SHA and FETCH_HEAD.
     $callWords = @(Get-ShellWords $callArguments)
     $wanted = @{ sha = @(); fetch = @() }
@@ -442,11 +469,13 @@ function Test-AncestryScriptBody([string] $text, [string] $callArguments) {
         }
         if ($lines[$i] -notmatch "^if ! git merge-base --is-ancestor $operandPattern; then$") { continue }
         if (-not (& $boundTo $Matches.a $Matches.b)) { continue }
+        # A function body runs only when called, so every failure form inside one needs the call.
+        if ($owner.ContainsKey($i) -and -not (& $calledAtTop $owner[$i])) { continue }
         for ($j = $i + 1; $j -lt $lines.Count -and $lines[$j] -ne 'fi'; $j++) {
             $statement = $lines[$j]
             if ($statement -match '^exit [1-9]\d*$' -or $statement -ceq 'false') { return $true }
             if ($statement -match '^exit "?\$\{?(?<v>[A-Za-z_]\w*)\}?"?$' -and $literal[$Matches.v] -gt 0) { return $true }
-            if ($statement -match '^return [1-9]\d*$' -and $owner.ContainsKey($i) -and (& $calledAtTop $owner[$i])) { return $true }
+            if ($statement -match '^return [1-9]\d*$' -and $owner.ContainsKey($i)) { return $true }
         }
     }
     $false
@@ -496,6 +525,16 @@ function Assert-AncestryComplete([string] $step, [string] $mainline, [string] $j
         $script = $Matches.script -replace '^\./', ''
         # Fail closed on anything that could mask the script's exit status.
         if ($line -match '\|\||&&|;|\||&') { throw "$where masks its ancestry script's exit status: $line" }
+        # With errexit off at the call, any later command's status replaces the script's. GitHub's
+        # bash and sh shells start with -e; only a `set` before the call can turn it off.
+        $callAt = [array]::IndexOf($commands, $line)
+        $errexit = $true
+        for ($k = 0; $k -lt $callAt; $k++) {
+            foreach ($set in [regex]::Matches($commands[$k], '(?:^|[;&|(]\s*)set\s+(?<args>[^;&|)]*)')) {
+                foreach ($flag in [regex]::Matches($set.Groups['args'].Value, '(?<![^\s])(?<sign>[-+])(?:[a-z]*e[a-z]*|o\s+errexit)(?![^\s])')) { $errexit = $flag.Groups['sign'].Value -eq '-' }
+            }
+        }
+        if (-not $errexit -and $callAt -lt $commands.Count - 1) { throw "$where turns errexit off before its ancestry script and runs more commands after it, so their status masks the script's: $line" }
         $scriptPath = Join-Path $repository $script
         if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) { throw "$where calls ancestry script '$script', which is not in the repository." }
         $null = & git --no-optional-locks -C $repository ls-files --error-unmatch -- $script 2>$null
@@ -1047,7 +1086,9 @@ $checkoutHead = (& git -C $repository rev-parse HEAD 2>$null)
     Repository = $repository
     CheckoutHeadSha = if ($LASTEXITCODE -eq 0 -and $checkoutHead) { ([string] $checkoutHead).Trim() } else { $null }
     CostEvidence = $costEvidence
-    # Read by a person, not a gate: each is a pass that rests on less than a full check.
+    # Read by a person, not a gate. ExtendedAssets and a not-applicable SecretJob are passes that
+    # rest on less than a full check; MtpJobsWithoutPerTestCeiling, like a NOT_MEASURED
+    # CostEvidence, is a coverage gap to report as unmeasured, not clean.
     ExtendedAssets = @($extendedAssets)
     SecretJob = $secretJobStatus
     SecretSweep = $secretSweepStatus
