@@ -493,7 +493,8 @@ With that ordering understood, add both:
    by position, either directly or through single-assignment variables and
    `git rev-parse "<x>^{commit}"`, so `HEAD HEAD` or swapped operands fail. The script must
    not rebind its positional parameters (`shift`, or `set` with an argument list such as
-   `set -- HEAD HEAD`). And it must fail closed in one of two ways. One is a bare top-level
+   `set -- HEAD HEAD`), and must not use `eval`, `source` or `.`, whose commands the checker
+   does not see. And it must fail closed in one of two ways. One is a bare top-level
    `git merge-base --is-ancestor A B` line. The other is an `if ! git merge-base
    --is-ancestor A B; then` block containing `exit N`, `exit "$v"` (with `v` assigned a
    non-zero literal), `false`, or `return N`. A block inside a function counts only when a
