@@ -149,6 +149,7 @@ repo, not a scaffold default.
 | `actions/setup-dotnet` | `v6` |
 | `actions/setup-node` | `v7` |
 | `actions/upload-artifact` | `v7` |
+| `actions/download-artifact` | `v8` |
 | `raven-actions/actionlint` | `3d39aea434753780c3b3d4a1a31c854b4dbf49d7` (`v2`) |
 
 .NET SDK: from the root `global.json` `sdk` section; never a `dotnet-version` input (see `scaffold-dotnet`). Node: `24`.
@@ -337,6 +338,14 @@ an inactivity timeout, not an equivalent per-test duration limit; retain operati
 deadlines and the ten-minute job cap instead. See `scaffold-tests` for the full test-lane
 contract.
 
+`audit-ci`'s contract checker follows this. When `global.json` sets
+`"test": { "runner": "Microsoft.Testing.Platform" }`, it requires the job cap and no
+per-test flag, and lists those jobs as `MtpJobsWithoutPerTestCeiling`, which means
+unmeasured, not clean. Do not add MTP's `--timeout` to satisfy it: that flag bounds the whole
+test session, so `--timeout 9m` says nothing about a single test. Outside that mode the
+checker still requires `--blame-hang-timeout 30s`, or an MTP `--hangdump-timeout`/`--timeout`
+for a repository that opts into MTP per project instead.
+
 **Has a deploy target?** This skeleton is the no-deploy default (bare `workflow_dispatch:`,
 ref-gated `cancel-in-progress`). When a real deploy target lands: add the `environment`
 choice input to `workflow_dispatch` (see Deploy section), wire deploy jobs that read
@@ -427,6 +436,68 @@ With that ordering understood, add both:
    reproduction: fetch the tagged SHA at depth 1, then `git fetch --no-tags origin main`,
    then `merge-base --is-ancestor`, which exits 0 for a commit that is genuinely an
    ancestor. Do not assume it needs `fetch-depth: 0`.
+
+   **A private repository needs the fetch authenticated.** The skeleton checks out with
+   `persist-credentials: false`, so `origin` carries no token, and on a private repository
+   that fetch fails, along with every tag run. Pass the run's token to this one step through
+   step-scoped `GIT_CONFIG_*` variables:
+
+   ```yaml
+         - name: Assert the tagged commit is reachable from main
+           id: tag-ancestry
+           if: github.ref_type == 'tag'
+           env:
+             FETCH_TOKEN: ${{ github.token }}
+           run: |
+             set -euo pipefail
+             # Step-scoped, never `git config`: nothing reaches .git/config, so no later step
+             # can read the token. The header is not in the URL, so a failed fetch cannot log it.
+             auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$FETCH_TOKEN" | base64 -w0)"
+             export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="$auth_header"
+             git fetch --no-tags origin main
+             if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+               echo "::error::Tag '${GITHUB_REF_NAME}' names a commit that is not reachable from main. Only reviewed, merged commits may be released."
+               exit 1
+             fi
+   ```
+
+   This is the canonical form. Do not write the header with `git config --local`: that
+   persists the token in `.git/config` for every later step in the job (code review caught
+   exactly that on a consuming repository). An existing `git config --local`
+   header with an `EXIT` trap that unsets it, as some consumers use, also
+   works, but do not copy it into a new repository. `audit-ci` does not read the
+   authentication lines, so it cannot tell these apart: that part is review. A public
+   repository needs no token and keeps the plain step above.
+
+   **In a job that feeds `CI Gate`, list a tag-only step in `GATE_STEP_IF_EXEMPT`.** A
+   publish-and-test job that also runs on pull requests gives the step `if: github.ref_type
+   == 'tag'`, because on a pull request `GITHUB_SHA` is a merge commit that is never an
+   ancestor of main. `assert_gate_coverage.py` refuses a feeder step whose `if:` can skip it
+   on a healthy run, so give the step an `id:` (as above) and add `<job>/tag-ancestry` to the
+   gate-coverage step's `GATE_STEP_IF_EXEMPT`, with a one-line reason beside it. A tag-only
+   publish job is usually outside the gate (`GATE_EXEMPT`), and its step needs neither.
+
+   `audit-ci` reads the assertion by its literal shape: `set -euo pipefail`, then
+   `git fetch --no-tags origin <mainline>`, then `if ! git merge-base --is-ancestor
+   "$GITHUB_SHA" FETCH_HEAD; then`, `exit 1` and `fi`, each as its own line. The SHA may
+   also be written `"${GITHUB_SHA}"` or peeled, `"$GITHUB_SHA^{commit}"`. Two other shapes
+   pass. One is a step whose whole `run:` is `git merge-base --is-ancestor "$GITHUB_SHA"
+   origin/<mainline>`, so its exit status is the step's. The last `actions/checkout` BEFORE
+   that step must set `fetch-depth: 0`: the default depth-1 checkout of a tag has no
+   `origin/<mainline>`, so the step would fail every release, and a full checkout after it
+   does not help. The checker refuses it otherwise. The other is a repository shell script
+   (`.sh`/`.bash`) called after the fetch with the SHA and `FETCH_HEAD` as arguments, with
+   nothing masking its exit status. That script must be tracked and HIGH in the review policy.
+   It must turn errexit on and never turn it off (`set +e` or `set +o errexit` anywhere fails
+   it). Its merge-base operands must resolve to the call's SHA and `FETCH_HEAD` arguments,
+   by position, either directly or through single-assignment variables and
+   `git rev-parse "<x>^{commit}"`, so `HEAD HEAD` or swapped operands fail. And it must fail
+   closed in one of two ways. One is a bare top-level `git merge-base --is-ancestor A B` line.
+   The other is an `if ! git merge-base --is-ancestor A B; then` block containing `exit N`,
+   `exit "$v"` (with `v` assigned a non-zero literal), `false`, or `return N` inside a
+   function called at top level with the script's own arguments. Nothing may follow
+   merge-base with `||`. A mention in a comment or an `echo` does not count, and a shape the
+   checker cannot follow is refused rather than passed.
 
 2. **Where publish is triggered by a branch push rather than a tag, gate on the ref
    itself** — `if: github.event_name == 'push' && github.ref == 'refs/heads/main'` — and
@@ -547,6 +618,62 @@ Rules, each of which is a way this goes wrong:
   variables take space- or comma-separated `<job>/<step id>` entries, sit in the gate-coverage
   step's `env:` beside `GATE_EXEMPT`, and refuse an entry that exempts nothing. A step with no
   `id:` cannot be listed: give it one.
+- **Run the checkers locally with the workflow's own env.** `GATE_EXEMPT`,
+  `GATE_STEP_IF_EXEMPT` and the guard's `PRIVILEGED_TRIGGER_NO_CHECKOUT` exist only in the
+  step `env:` that runs each checker, so a bare local run fails on exemptions CI grants. Do not
+  retype them; this runs the named checker exactly as its workflow step does, from the
+  repository root (PyYAML required, as for the hygiene checker):
+
+  ```bash
+  python3 - .github/scripts/assert_gate_coverage.py <<'PY'
+  import os, re, shlex, subprocess, sys
+  from pathlib import Path
+  import yaml
+  script = sys.argv[1]
+  # Checker policy comes from the step alone: an exemption exported in this shell must not leak in.
+  policy = ("PRIVILEGED_TRIGGER_NO_CHECKOUT", "TRUSTED_THIRD_PARTY_ACTIONS")
+  inherited = {key: value for key, value in os.environ.items() if not key.startswith("GATE_") and key not in policy}
+  for workflow in sorted(Path(".github/workflows").glob("*.y*ml")):
+      document = yaml.safe_load(workflow.read_text(encoding="utf-8")) or {}
+      for job in (document.get("jobs") or {}).values():
+          for step in job.get("steps") or []:
+              # Comment lines go first (a comment ending in a backslash joins nothing), then backslash
+              # continuations are joined. Any line that names the script must be a plain call (the
+              # script, or python then the script, with no shell syntax or glob): skipping one would
+              # report success while CI also runs it, so the recipe refuses instead.
+              text = "\n".join(line for line in str(step.get("run") or "").splitlines() if not line.lstrip().startswith("#"))
+              mine = []
+              for line in re.sub(r"\\\n\s*", " ", text).splitlines():
+                  if script not in line:
+                      continue
+                  try:
+                      command = shlex.split(line, comments=True)
+                  except ValueError:
+                      command = []
+                  plain = command[:1] == [script] or (command[:1] and command[0].startswith("python") and command[1:2] == [script])
+                  if not plain or any(re.search(r"[;&|<>`$*?\[]", token) for token in command):
+                      sys.exit(f"{workflow}: cannot reproduce the line {line.strip()!r} that names {script} (shell syntax, a prefix, a glob or a bad quote); run it by hand")
+                  mine.append(command)
+              if not mine:
+                  continue
+              env = {**inherited, **{key: str(value) for key, value in (step.get("env") or {}).items()}}
+              codes = []
+              for command in mine:
+                  print(f"{workflow}: {shlex.join(command)}", file=sys.stderr)
+                  if command[0].startswith("python"):
+                      command[0] = sys.executable
+                  codes.append(subprocess.run(command, env=env).returncode)
+              sys.exit(next((code for code in codes if code), 0))
+  sys.exit(f"no workflow step runs {script}")
+  PY
+  ```
+
+  Name `.github/scripts/assert_workflow_hygiene.py` instead to run the guard's hygiene step.
+  It takes the env of the first step that runs the script, runs every line of that step that
+  invokes it (a trailing shell comment is dropped; a multi-line `run: |` step, as
+  some consumers use for gate coverage, runs each line in turn and exits with the first
+  non-zero code), skips the step's lines that do not name it, and
+  refuses to guess when no step runs it or a matching line uses shell syntax.
 - **The gate's own semantics are asserted, not assumed.** `needs:` membership does not
   make a gate real: with no `if: always()` it is skipped exactly when it was needed, and
   with no step keyed on a `needs.<job>.result` it aggregates nothing and reports success
@@ -592,6 +719,8 @@ Rules, each of which is a way this goes wrong:
   an `if:` — a skipped step renders exactly like a passed one, and the presence of the
   check is not the presence of the verdict. A deliberate divergence regenerates the
   manifest in the same PR: `pwsh ~/.agents/skills/scaffold-ci/scripts/sync-canonical-asset-manifest.ps1 -RepoRoot .`.
+  Its `commit` stamps are the canonical checkout's HEAD at sync time, not the last commit
+  that touched each asset, so run it from a clean checkout of main (the script header says why).
   The verifier ships like the gate checker: `cp ~/.agents/skills/scaffold-ci/assets/assert_canonical_assets.py .github/scripts/`,
   and allow-list `.gitignore` repos need the same explicit un-ignore for it and for
   `.github/canonical-assets.json`.

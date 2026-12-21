@@ -139,7 +139,7 @@ if ($completedUtc -lt $startedUtc) { Fail 'audit.completedUtc must be greater th
 # made that instruction unpublishable - the operator either improvised a baseline or
 # published a preservation proof that was never constructed. `audit.mode` is what tells
 # the two apart, and it is required precisely so absence cannot be read as either one.
-# (CodeRabbit, PR #135.)
+# (code review.)
 $auditMode = if ($audit.PSObject.Properties.Name -contains 'mode') { [string]$audit.mode } else { 'repository' }
 if (@('repository', 'artifact') -cnotcontains $auditMode) {
     Fail "audit.mode '$auditMode' is invalid; expected 'repository' or 'artifact'."
@@ -197,7 +197,7 @@ if ($schemaVersion -eq 2) {
             # a mandatory object, which made the three cheap exits - `Not needed`,
             # `Existing`, `Retained external` - the way to avoid filling anything in while
             # still asserting something about the world. report-contract.md says what each
-            # must say. (CodeRabbit, PR #135.)
+            # must say. (code review.)
             #
             # CUTOVER: the requirement landed 2026-09-06T14:37:07Z with no version
             # bump, and four already-published v2 manifests (completed before that
@@ -213,7 +213,7 @@ if ($schemaVersion -eq 2) {
         # Outside the disposition branch on purpose: nested under the non-Promote arm, a
         # Promote workload skipped both checks, so status Completed with stability
         # Not required - and status Not required with a Promote disposition - validated.
-        # (Gitar, PR #281.)
+        # (code review.)
         if ($status -ceq 'Not required') {
             if ($metrics.Count -ne 0 -or $stability -cne 'Not required' -or $disposition -cne 'Not needed' -or
                 [string]$workloadOutcome.harnessDispositionBasis -cnotmatch '^No benchmark required: .+') {

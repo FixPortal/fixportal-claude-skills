@@ -113,7 +113,7 @@ if (-not (Test-Path -LiteralPath $scriptPath)) {
 # recapture and compare, then validate and publish. The manifest asserts
 # `targetStateUnchanged` and a failed comparison publishes a `Blocked`-depth manifest, so
 # drafting has to precede the proof and publication has to follow it. Publishing first
-# ships an assertion nothing has checked. (CodeRabbit, PR #135.)
+# ships an assertion nothing has checked. (code review.)
 $skillText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'SKILL.md') -Raw
 $workflowAnchors = [ordered]@{
     'capture repository identity'  = 'git rev-parse --show-toplevel'
@@ -130,7 +130,7 @@ $workflowAnchors = [ordered]@{
 # The CONTENT fingerprint must include the INDEX. Bare `git diff` compares the worktree to
 # the index, so a file staged before the run whose worktree copy still matches the index
 # changes tracked content against HEAD while leaving both the status bytes and the unstaged
-# diff identical - invisible to the exact proof this fingerprint is. (CodeRabbit, PR #135.)
+# diff identical - invisible to the exact proof this fingerprint is. (code review.)
 if ($skillText -notmatch 'git diff --cached') {
     throw 'audit-dotnet-performance SKILL.md must include `git diff --cached` in the content fingerprint; bare `git diff` cannot see a staged change.'
 }

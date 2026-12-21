@@ -190,8 +190,8 @@ record the assumption).
   in `src/vite-env.d.ts`. Vite's `ImportMetaEnv` keeps a fallback string index
   signature (Vite 8.3.4 `types/importMeta.d.ts`), so under
   `noPropertyAccessFromIndexSignature` a dotted read of an undeclared key fails with
-  TS4111. An undeclared key takes bracket access, as
-  `../scaffold-typescript/references/language-rules.md` §7 sets out for `process.env`.
+  TS4111. An undeclared key takes bracket access, the same rule the house TypeScript
+  language rules apply to `process.env`.
 - `templates/src/test/setup.ts` — jest-dom matchers + explicit RTL cleanup
   (needed because globals are off). Add project-specific shims below the core.
 

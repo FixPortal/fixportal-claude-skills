@@ -435,7 +435,7 @@ if ($judge) {
         # explicit `costUsd: 0.0` with `costUnknown: false` - a transported known zero,
         # which a subscription-backed judge legitimately produces - and rewrote it as
         # unknown. That is the same UNKNOWN-versus-0.0 conflation this emitter exists to
-        # prevent, running in the other direction. (CodeRabbit, PR #135.)
+        # prevent, running in the other direction. (code review.)
         #
         # No tokens and no transported cost is still not evidence that the judge was free.
         Write-Warning 'aggregate-verdict.json carries no judge token counts and no costUsd; recording judge cost as UNKNOWN, not zero.'

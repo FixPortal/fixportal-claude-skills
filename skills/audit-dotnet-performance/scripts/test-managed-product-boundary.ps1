@@ -440,7 +440,7 @@ try {
     # What this check is actually for is broken prefix configuration, and that has a
     # signature of its own: a destination header the `b/` capture cannot read. `/dev/null`
     # is excluded because a deletion is expected; anything else means the pinning did not
-    # hold and added lines went unscanned. (CodeRabbit, PR #135.)
+    # hold and added lines went unscanned. (code review.)
     if ($unreadableHeaders -gt 0) {
         throw ("git diff produced $unreadableHeaders destination header(s) that are neither " +
             "'+++ b/<path>' nor '+++ /dev/null', so the diff prefix pinning did not hold and " +

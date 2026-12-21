@@ -23,6 +23,13 @@ It records which canonical checkout the repo last synced from: the repository na
 from a mirror's own scaffold-ci copy with -CanonicalRepository naming the mirror, so the
 public artefact never names the private repo.
 
+`commit` is that checkout's HEAD, deliberately, NOT the last commit that touched the asset.
+HEAD names the exact canonical tree the copy was taken from, and the last touching commit
+follows from it (`git log -1 --format=%H <commit> -- scaffold-ci/<canonical path>`); the
+reverse does not hold. So a stamp naming an unrelated commit (a model-registry change, say)
+is expected. It is only true of a CLEAN checkout: synced from uncommitted canonical edits,
+the stamp names a commit that does not hold the copied content. Sync from a clean main.
+
 Rails, each fail-closed: not a git repository root; zero inventoried assets present (a
 manifest that verifies nothing reads as success over nothing); an existing manifest that
 is not strict-valid JSON (it may carry a hand-edit -- never overwrite one blindly, and

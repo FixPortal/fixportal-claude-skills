@@ -81,14 +81,14 @@ function Get-PesterRisk {
             continue
         }
         # `Microsoft.PowerShell.Management\Remove-Item` and `$env:SystemRoot\System32\cmd.exe` are the same commands under another spelling,
-        # and so is `C:/Program Files/PowerShell/7/pwsh.exe` (CodeRabbit, PR #426).
+        # and so is `C:/Program Files/PowerShell/7/pwsh.exe` (code review).
         $name = [regex]::Replace($name, '^.*[\\/]|\.exe$', '', 'IgnoreCase')
         if ($name -in $script:DeleteCommands) {
             $recursive = @($ast.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -match '^(r|re|rec|recu|recur|recurs|recurse)$' }).Count -gt 0
             # `Get-ChildItem $d -Recurse | Remove-Item` deletes a whole tree with no -Recurse on the delete itself (R-C R08).
             # Any earlier pipeline element that recurses or limits depth counts; piping from anything else is not judged recursive.
             # Every ENCLOSING pipeline is checked, not only the delete's own: in
-            # `gci $d -Recurse | ForEach-Object { Remove-Item $_ }` the delete sits in a scriptblock fed by the recursion (CodeRabbit, PR #426).
+            # `gci $d -Recurse | ForEach-Object { Remove-Item $_ }` the delete sits in a scriptblock fed by the recursion (code review).
             $node = $ast
             while (-not $recursive -and $node.Parent) {
                 if ($node.Parent -is [System.Management.Automation.Language.PipelineAst]) {
@@ -148,7 +148,8 @@ function Get-PesterRisk {
         }
     }
     foreach ($ast in $tree.FindAll({ $args[0] -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)) {
-        $member = $ast.Member.Extent.Text
+        # A quoted member name keeps its quotes in the extent text; the constant's Value is the bare name.
+        $member = if ($ast.Member -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $ast.Member.Value } else { $ast.Member.Extent.Text }
         if ($member -in 'Delete', 'DeleteDirectory') {
             $callArguments = if ($ast.Arguments) { @($ast.Arguments) } else { @() }
             # Directory.Delete(path, recursive) is static; DirectoryInfo.Delete(recursive) is an instance call, so the flag moves to argument 0.
@@ -167,7 +168,7 @@ function Get-PesterRisk {
 
 # pwsh's own parameters, as CommandLineParameterParser matches them: the full name, the shortest prefix it accepts, any
 # alias, and whether a value follows. Unlisted options return '?.ps1' (dynamic-code), because whether one takes a value
-# decides which word is the script (`pwsh -settings ./s.json ./x.ps1` runs x.ps1; CodeRabbit, PR #426).
+# decides which word is the script (`pwsh -settings ./s.json ./x.ps1` runs x.ps1; code review).
 $script:PwshOptions = @(
     @('command', 'c', @(), 'stop'), @('encodedcommand', 'e', @('ec'), 'stop'), @('file', 'f', @(), 'file'),
     @('configurationname', 'config', @(), 'value'), @('configurationfile', 'configurationfile', @(), 'value'),
@@ -192,7 +193,7 @@ function Get-PwshOptionKind([string] $Name) {
 function Get-ScriptCallTargets {
     <# Literal `.ps1` names this source runs (`& ./x.ps1`, `. ./x.ps1`, bareword `x.ps1`, `pwsh -File ./x.ps1`). Pure: parses only.
        A `pwsh -File` value that is not a literal (`pwsh -File $validator`) is returned as '?.ps1', which never resolves, so
-       Get-FileRisk flags it dynamic-code (Gitar, PR #426). #>
+       Get-FileRisk flags it dynamic-code (code review). #>
     param([Parameter(Mandatory)][AllowEmptyString()][string] $Source)
     $tokens = $null; $errors = $null
     $tree = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$tokens, [ref]$errors)
@@ -200,7 +201,7 @@ function Get-ScriptCallTargets {
             $name = $_.GetCommandName()
             if ($name -match '(?i)\.ps1$') { $name }
             elseif ($name -and [regex]::Replace($name, '(?i)^.*[\\/]|\.exe$', '') -in 'pwsh', 'powershell') {
-                # -File is pwsh's first positional parameter, so `pwsh -NoProfile ./x.ps1` runs x.ps1 too (Gitar, PR #426).
+                # -File is pwsh's first positional parameter, so `pwsh -NoProfile ./x.ps1` runs x.ps1 too (code review).
                 # Options taking a value are stepped over; -Command / -EncodedCommand end the search (already dynamic-code).
                 $elements = @($_.CommandElements)
                 for ($i = 1; $i -lt $elements.Count; $i++) {
@@ -230,7 +231,7 @@ function Get-FileRisk {
        found through PATH, a script the repository does not have) cannot be judged, so it is 'dynamic-code'.
        A relative target resolves against the directory the verify runs FROM (the repository root: an isolated lane's
        working copy, CI's checkout), not beside the caller; both candidates are scanned, fail-closed. Without
-       -WorkingDirectory a relative target cannot be placed, so it is 'dynamic-code' (CodeRabbit, PR #426). #>
+       -WorkingDirectory a relative target cannot be placed, so it is 'dynamic-code' (code review). #>
     param([Parameter(Mandatory)][string] $Path, [string] $WorkingDirectory, [System.Collections.Generic.HashSet[string]] $Visited)
     if (-not $Visited) { $Visited = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
     $full = [IO.Path]::GetFullPath($Path)

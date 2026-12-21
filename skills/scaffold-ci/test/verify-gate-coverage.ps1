@@ -4533,13 +4533,13 @@ jobs:
     Assert-Gate (New-GateFilesRepo $globFiles $policyWorkflows (New-GateYaml 'exit 1' -buildBody "      - run: node --test scripts/*.{mjs,js}`n")) $false 'scripts/b\.test\.mjs' 'C1-F2 (Gitar): shell braces are expanded'
     # a brace group with no comma is literal, a symlink alias keeps its spelling, and a glob expands even beside a file literally named like it.
     $globEdgeFiles = @{ 'ci/{smoke}/a.mjs' = '// probe'; 'ci/a.mjs' = '// probe'; 'ci/b.mjs' = '// probe'; 'ci/[ab].mjs' = '// probe' }
-    Assert-Gate (New-GateFilesRepo $globEdgeFiles $policyWorkflows (New-GateYaml 'exit 1' -buildBody "      - run: node --test ci/{smoke}/*.mjs`n")) $false 'ci/\{smoke\}/a\.mjs' '#488: braces without a comma are literal'
-    Assert-Gate (New-GateFilesRepo $globEdgeFiles $policyWorkflows (New-GateYaml 'exit 1' -buildBody "      - run: node --test ci/[ab].mjs`n")) $false 'ci/b\.mjs' '#488: the glob is expanded although ci/[ab].mjs exists literally'
+    Assert-Gate (New-GateFilesRepo $globEdgeFiles $policyWorkflows (New-GateYaml 'exit 1' -buildBody "      - run: node --test ci/{smoke}/*.mjs`n")) $false 'ci/\{smoke\}/a\.mjs' 'braces without a comma are literal'
+    Assert-Gate (New-GateFilesRepo $globEdgeFiles $policyWorkflows (New-GateYaml 'exit 1' -buildBody "      - run: node --test ci/[ab].mjs`n")) $false 'ci/b\.mjs' 'the glob is expanded although ci/[ab].mjs exists literally'
     # an ANSI-C string keeps an escaped quote, so the command after it is not a comment.
     $ansiBody = 'label=$''can\''t # note''; python3 scripts/gate.py'
-    Assert-Gate (New-GateFilesRepo @{ 'scripts/gate.py' = 'x = 1' } $policyWorkflows (New-GateYaml 'exit 1' -buildBody "      - shell: bash`n        run: |`n          $ansiBody`n")) $false 'not tiered HIGH' '#486: a command after an ANSI-C string with an escaped quote must still be required HIGH'
+    Assert-Gate (New-GateFilesRepo @{ 'scripts/gate.py' = 'x = 1' } $policyWorkflows (New-GateYaml 'exit 1' -buildBody "      - shell: bash`n        run: |`n          $ansiBody`n")) $false 'not tiered HIGH' 'a command after an ANSI-C string with an escaped quote must still be required HIGH'
     $ansiEcho = 'echo $''can\''t''; bash scripts/gate.sh'
-    Assert-Gate (New-GateFilesRepo @{ 'scripts/gate.sh' = 'exit 0' } $policyWorkflows (New-GateYaml 'exit 1' -buildBody "      - shell: bash`n        run: |`n          $ansiEcho`n")) $false 'not tiered HIGH' '#486 (Gitar): printed_only must not read an echo before an ANSI-C string as hiding the script after it'
+    Assert-Gate (New-GateFilesRepo @{ 'scripts/gate.sh' = 'exit 0' } $policyWorkflows (New-GateYaml 'exit 1' -buildBody "      - shell: bash`n        run: |`n          $ansiEcho`n")) $false 'not tiered HIGH' 'printed_only must not read an echo before an ANSI-C string as hiding the script after it'
     Assert-Gate (New-GateFilesRepo $globFiles $policyWorkflows (New-GateYaml 'exit 1' -buildBody "      - run: node --test scripts/*.nomatch.mjs`n")) $true '' 'C1-F2: a glob that matches no committed file names nothing'
     Assert-Gate (New-GateFilesRepo $globFiles $policyWorkflows (New-GateYaml 'exit 1' -buildBody "      - run: node --test ../*.test.mjs`n")) $true '' 'C1-F2: a glob that leaves the checkout names nothing'
 
@@ -4644,7 +4644,7 @@ jobs:
     Assert-Gate (New-GateFilesRepo $npmRootFiles $policyWorkflows (New-GateYaml 'exit 1' -buildBody "      - run: |`n          # `"`n          echo `"#`"; npm run gate`n")) $false 'not tiered HIGH' 'a quote in a comment line must not hide the npm script run on the next line'
     Assert-Gate (New-GateFilesRepo $npmRootFiles $policyWorkflows (New-GateYaml 'exit 1' -buildBody "      - run: |`n          # python3 scripts/report.py`n          echo hi`n")) $false 'scripts/report\.py' 'word rule: a whole-line comment naming a script is required HIGH'
     # Code review: a command substitution runs wherever it sits and its quotes nest,
-    # so with one in the text nothing is read as a comment. Both exited 0 on the asset as merged in #479,
+    # so with one in the text nothing is read as a comment. Both exited 0 on the asset as first merged,
     # and both were required HIGH by the asset before it.
     $substitutionScript = @{ scripts = @{ gate = "# `"`nresult=`"# `$(python3 gate.py;)`"" } } | ConvertTo-Json -Compress
     Assert-Gate (New-GateFilesRepo @{ 'package.json' = $substitutionScript; 'gate.py' = 'x = 1' } $policyWorkflows (New-GateYaml 'exit 1' -buildBody "      - run: npm run gate`n")) $false 'not tiered HIGH' 'a quote in a package-script comment must not hide a script run by a substitution on the next line'

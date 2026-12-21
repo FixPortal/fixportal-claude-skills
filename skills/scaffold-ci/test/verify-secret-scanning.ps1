@@ -14,7 +14,7 @@ $text = Get-Content (Join-Path $root 'references' 'dependencies-and-security.md'
 $sweepPath = Join-Path $root 'assets' 'secret-sweep.yml'
 if (-not (Test-Path $sweepPath)) { throw 'missing shipped asset: assets/secret-sweep.yml' }
 $sweep = Get-Content $sweepPath -Raw
-$detectorAllowlist = 'AWS,AWSSessionKey,Azure,AzureStorage,SQLServer,AzureSasToken,AzureActiveDirectoryApplicationSecret,AzureContainerRegistry,AzureOpenAI,Github,GitHubApp,GitHubOauth2,OpenAI,Anthropic,XAI,NpmToken,Postgres,Dockerhub'
+$detectorAllowlist = 'AWS,AWSSessionKey,Azure,AzureStorage,SQLServer,AzureSasToken,AzureContainerRegistry,AzureOpenAI,Github,GitHubApp,GitHubOauth2,OpenAI,Anthropic,XAI,NpmToken,Postgres,Dockerhub'
 
 # Each guard matches the USAGE form, never a bare mention. The reference deliberately
 # names `gitleaks/gitleaks-action` and `GITLEAKS_LICENSE` in order to forbid them, so an
@@ -83,14 +83,20 @@ function Test-Contract {
     if ($SweepText -notmatch '--results=verified') {
         $problems += 'secret-sweep.yml does not restrict trufflehog to verified results'
     }
-    if ($SweepText -notmatch '(?m)^\s+version: 3\.96\.0@sha256:aa821cf4ace8861c7d096d83818cdf7bb9719028a52d37a52eaad44086a52577$') {
-        $problems += 'secret-sweep.yml does not pin the trufflehog scanner image to 3.96.0 by digest'
+    if ($SweepText -notmatch '(?m)^\s+version: 3\.100\.1@sha256:9c7a8325d43a4af2960d3f21d61a08981d8a1bf0542e007efa2e47097e386452$') {
+        $problems += 'secret-sweep.yml does not pin the trufflehog scanner image to 3.100.1 by digest'
     }
-    if ($SweepText -match '(?m)^\s+version: 3\.96\.0$') {
+    if ($SweepText -match '(?m)^\s+version: \d+\.\d+\.\d+$') {
         $problems += 'secret-sweep.yml pins the trufflehog scanner by bare tag, not digest - a re-pushed tag would change the scanner without a commit'
     }
     if ($SweepText -match '(?m)uses:\s*trufflesecurity/trufflehog@(main|master|v[\d.]+)\s*$') {
         $problems += 'secret-sweep.yml pins trufflehog by tag or branch rather than commit SHA'
+    }
+    # Verification is not only a call to the issuing provider: the Postgres and SQLServer
+    # detectors log in to whatever host the found connection string names, so the header must
+    # say a host chosen by repository content receives the credential (code review).
+    if ($SweepText -notmatch 'whatever host a connection string names') {
+        $problems += 'secret-sweep.yml header does not say verification connects to hosts named in repository content'
     }
     if ($SweepText -notmatch '(?m)^\s*schedule:') {
         $problems += 'secret-sweep.yml has no weekly schedule - a sweep nobody triggers is not a control'
@@ -188,7 +194,8 @@ foreach ($check in $redChecks.GetEnumerator()) {
 # exists to avoid.
 $sweepRedChecks = @{
     'a sweep reporting every result' = { param($s) $s -replace '--results=verified', '--results=all' }
-    'an unpinned scanner image'       = { param($s) $s -replace '(?m)^\s+version: 3\.96\.0@sha256:[0-9a-f]{64}$', '          version: 3.96.0' }
+    'an unpinned scanner image'       = { param($s) $s -replace '(?m)^(\s+version: \d+\.\d+\.\d+)@sha256:[0-9a-f]{64}$', '$1' }
+    'a provider-only verification header' = { param($s) $s.Replace('whatever host a connection string names', 'the issuing provider') }
     'a branch-pinned action'         = { param($s) $s -replace 'trufflesecurity/trufflehog@\w+ # v[\d.]+', 'trufflesecurity/trufflehog@main' }
     'a sweep with no schedule'       = { param($s) $s -replace '(?m)^\s*schedule:.*\r?\n\s*- cron:.*\r?\n', '' }
     'an unconstrained detector set'  = { param($s) $s -replace '(?m)^\s*--include-detectors=.*\r?\n?', '' }

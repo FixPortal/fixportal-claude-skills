@@ -3,11 +3,9 @@
 Same harness as test_gate_coverage_consumer_review.py: a mini repository in a Python-owned temp
 directory, the shipped asset run the way CI runs it. GATE_COVERAGE_ASSET points it at another copy.
 """
-import os
 import pathlib
 import sys
 import unittest
-from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_gate_coverage_consumer_review import GATE_IF, gate_yaml, run_gate  # noqa: E402
@@ -117,9 +115,9 @@ class FeederStepConditions(unittest.TestCase):
     """C1-D-G2, owner decision: a runtime feeder step `if:` is refused unless GATE_STEP_IF_EXEMPT names it."""
 
     def gate(self, step, step_if_exempt="", workflow=None):
-        # patch.dict restores a caller's own GATE_STEP_IF_EXEMPT, or its absence (code review).
-        with mock.patch.dict(os.environ, {"GATE_STEP_IF_EXEMPT": step_if_exempt}):
-            return run_gate({}, workflow or gate_yaml(step))
+        # run_gate clears GATE_STEP_IF_EXEMPT, so the value is passed explicitly and a caller's own never leaks in
+        # (code review).
+        return run_gate({}, workflow or gate_yaml(step), extra_env={"GATE_STEP_IF_EXEMPT": step_if_exempt})
 
     def test_pr503_an_entry_naming_the_gate_jobs_own_step_is_refused(self):
         workflow = (

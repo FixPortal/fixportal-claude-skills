@@ -37,7 +37,8 @@ def run_gate(files, workflow, policy=POLICY_WORKFLOWS, extra_env=None):
             path = repo / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
-        env = {**os.environ, "GATE_EXEMPT": "", "GATE_CONDITIONAL_EXEMPT": "", "GATE_FILE_EXEMPT": "", "GATE_STEP_EXEMPT": "", **(extra_env or {})}
+        # Every exemption variable is cleared, so a value exported in the developer's shell cannot change a case.
+        env = {**os.environ, "GATE_EXEMPT": "", "GATE_CONDITIONAL_EXEMPT": "", "GATE_FILE_EXEMPT": "", "GATE_STEP_EXEMPT": "", "GATE_STEP_IF_EXEMPT": "", **(extra_env or {})}
         done = subprocess.run([sys.executable, "-S", str(ASSET), str(repo / ".github" / "workflows" / "ci.yml")],
                               capture_output=True, text=True, env=env, timeout=120)
         return done.returncode, done.stdout + done.stderr

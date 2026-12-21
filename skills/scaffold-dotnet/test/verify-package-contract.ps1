@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $text = Get-Content (Join-Path $PSScriptRoot '..' 'SKILL.md') -Raw
 
 foreach ($stale in 'All NuGet packages must be updated to latest release versions that support .NET 10',

@@ -73,7 +73,7 @@ if ($jobs.Count -ne [long] $evidence.total_count) {
 # was not in SKILL.md step 3's field list, so canonical evidence produced an empty
 # `$attempts` and the check passed over a mixed-attempt payload it was written to refuse.
 # A guard that cannot fire on the documented input is decoration. SKILL.md step 3 now
-# collects the field, and evidence without it is refused here. (CodeRabbit, PR #135.)
+# collects the field, and evidence without it is refused here. (code review.)
 $missingAttempt = @($jobs | Where-Object {
     $_ -is [pscustomobject] -and (
         $_.PSObject.Properties.Name -notcontains 'run_attempt' -or
@@ -144,7 +144,7 @@ foreach ($requiredName in $required) {
         # the direction this script rejects everywhere else. Keeping it as a fallback kept
         # that hole open for exactly the payloads most likely to hit it, since SKILL.md
         # step 3 already collects `id` and evidence without it is stale, not merely terse.
-        # (CodeRabbit, #135.)
+        # (code review.)
         $rawId = if ($job.PSObject.Properties.Name -contains 'id') { $job.id } else { $null }
         [long] $jobId = 0
         if ($null -eq $rawId -or -not [long]::TryParse([string] $rawId, [ref] $jobId) -or $jobId -le 0) {
@@ -258,7 +258,7 @@ if ($aggregate -gt $BudgetMinutes) {
     # output carried only a count, so no consumer could tell a skipped required job from a
     # measured one - while both the comment there and audit-ci/SKILL.md describe a report
     # naming them. An instruction no data path supports is not executable.
-    # (CodeRabbit, PR #135.)
+    # (code review.)
     SkippedJobs = @($counted | Where-Object { $_.Skipped } | ForEach-Object { $_.Name })
     HeadSha = $ExpectedHeadSha
     # The head the measured run actually built. Equal to HeadSha by the check above;

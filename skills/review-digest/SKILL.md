@@ -112,6 +112,12 @@ that has been looked at, vendored code and generated output. It is reported and 
 reviews in this estate are targeted at new work, and a repository with no commits since its
 last review has no changed-file workload however large its uncovered set.
 
+**A verbatim copy of a canonical asset is not workload.** A file that
+`adversarial-review/canonical-copies.ps1` proves byte-identical to an asset on the
+canonical default branch is reviewed in that repository. Here it is listed in
+`canonicalCopies` and counted as neither drift nor new source. A locally edited asset
+is not a copy and is counted as usual.
+
 **No usable review is ranked first.** A repository with source and no usable review at all
 (`queue: no-usable-review`) outranks drift and is scored by its distinct uncovered source file
 count. Scoring it zero sank new work beside the vendored forks.

@@ -96,6 +96,13 @@ scope". You have the tools. Use them.
     method line.
   - `no-snapshot` — no snapshot to diff against; grade normally and say
     "no snapshot; compared live only" in the method line.
+- Resolve the audited Claude Code session's effective `skillListingMaxDescChars`
+  once. Use the settings sources that actually loaded for that session and
+  [Claude Code's settings precedence](https://code.claude.com/docs/en/settings#settings-precedence)
+  (managed, `--settings`, project local, project shared, user). Use 1536 when the
+  setting is unset across the loaded sources. If the session or its loaded
+  sources cannot be verified, record the cap as unknown and grade truncation
+  only from observed listing evidence.
 - Record which owned skills the Claude Code skill listing in this session shows
   by name only, without a description. The listing has a size budget and drops
   descriptions on overflow, so those skills cannot trigger from context however
@@ -119,8 +126,10 @@ scope". You have the tools. Use them.
   2026-11-08. Antigravity does not follow
   junctions, and PI would load a junctioned skill twice, so a junction in either
   loose root is residue of the older model: report it, never count it as a
-  mount. `~/.gemini/antigravity-cli/skills/` and `~/.pi/skills/` are retired, not
-  runtime roots. A Claude junction is the same bytes as its target, so it can
+  mount. `~/.pi/skills/` is PI's project-level folder, not a runtime root.
+  `~/.gemini/antigravity-cli/skills/` and `~/.gemini/skills/` are live Antigravity
+  CLI roots that ignore `skills.json` `exclude`; both should be empty, and any skill
+  in either is a finding. A Claude junction is the same bytes as its target, so it can
   never diverge from canonical. Resolve each entry's shape before treating a
   same-named pair as two copies to diff.
 - Decide ownership per skill by reading the YAML frontmatter of every discovered
@@ -209,7 +218,8 @@ Use the runtime's native parallel-agent capability when available. Give each wor
 contents of `audit-brief.md` (in this skill's directory), the path(s) to its one
 skill (across every surface where it exists), the full description inventory,
 that skill's utility evidence, the guidance
-`suspended_axes`, and whether its listing description is dropped. Each
+`suspended_axes`, the resolved description cap (or unknown), and whether its
+listing description is dropped. Each
 subagent reads only its skill, verifies every reference, scores the four axes,
 detects its own cross-home drift, and returns the
 structured JSON the brief specifies. Run the same contract sequentially if

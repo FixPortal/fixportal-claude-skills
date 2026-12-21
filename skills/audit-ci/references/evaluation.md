@@ -41,10 +41,12 @@ canonical value from `scaffold-ci` and compare.
 | **Non-house extras** | `dependency-review-action`, redundant `tsc --noEmit`, coverage gating, Node in the backend job | subtract: per `scaffold-ci` "Not house standard" |
 
 **Do not grade what the house standard does not define.** `scaffold-ci` documents
-Stryker.NET mutation, not a JS/TS mutation sibling; a reusable-workflow delegation is
-not one of its documented control surfaces. When a repo adds something the standard is silent on
-(e.g. a `mutation-web.yml` StrykerJS run), **note it as an undocumented addition** —
-do not score it gap/drift/subtract against a standard that never mentioned it.
+Stryker.NET mutation and a minimal StrykerJS rule (`mutation.md`, *StrykerJS (JS/TS)
+lanes*: weekly/manual triggers, the 30-minute cap, config beside the package, directory
+shards); grade a StrykerJS lane against that rule only. A reusable-workflow delegation is
+not one of its documented control surfaces. When a repo adds something the standard is silent
+on, **note it as an undocumented addition** — do not score it gap/drift/subtract against a
+standard that never mentioned it.
 
 For shipped assets governed by `scaffold-ci`'s consumer manifest gate, path presence is not
 evidence: compare content with `scripts/compare-canonical-file.ps1`. Use semantic comparison
@@ -124,6 +126,17 @@ executable cross-check:
    approval evidence, and a missing, malformed, stale, or unapproved object fails closed.
    Never infer approval from timeouts or repository configuration. The executable result
    is `APPROVED_EXCEPTION`, not `COMPLIANT`.
+
+   Pass `-Visibility public|private|internal` from `gh repo view --json visibility`; omitted,
+   the checker asks `gh` itself and otherwise treats visibility as unknown. A public
+   repository needs no private secret job (`SecretJob` reads `not applicable: public
+   repository`), and an unknown one is held to the private contract. Four results are passes
+   that rest on less than a full check, so report each one: `CostEvidence.Status`
+   `NOT_MEASURED` (no .NET job in the required lane), `MtpJobsWithoutPerTestCeiling` (the
+   repository runs MTP, so only the job cap bounds a test), `ExtendedAssets` (a guard kept as
+   a sanctioned superset: every canonical line present and the copy's hash recorded in
+   `.github/canonical-assets.json`, but line order and added lines are not reviewed), and a
+   `SecretJob` that is not applicable.
 
 A failure is audit evidence, not a reason to fall back to the older prose checklist.
 
