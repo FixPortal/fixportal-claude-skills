@@ -338,6 +338,7 @@ worse than no gate. `fetch-depth: 0` is required and is not optional tuning:
         id: scan-pr-range
         if: github.event_name == 'pull_request'
         env:
+          BASE_REF: ${{ github.base_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.sha }}
         run: |
@@ -348,7 +349,23 @@ worse than no gate. `fetch-depth: 0` is required and is not optional tuning:
             echo "::error::pull_request base sha did not resolve; the range scan cannot run."
             exit 1
           fi
-          "$RUNNER_TEMP/gitleaks" git -v --redact --log-opts="--diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}" .
+          # A pull request must not decide what its own scan ignores. Gitleaks loads
+          # .gitleaksignore and .gitleaks.toml from the folder it scans whatever -i says, so
+          # the files are replaced by the base branch's copies, for this scan and for the tree
+          # scan below. origin/<base> is what the checkout above has just fetched, on a re-run
+          # too; BASE_SHA stays at the original event and would miss an entry merged since.
+          base_tip="refs/remotes/origin/${BASE_REF}"
+          if ! git rev-parse --verify --quiet "${base_tip}^{commit}" >/dev/null; then
+            echo "::error::base branch '${BASE_REF}' is not in this clone, so its ignore files cannot be read."
+            exit 1
+          fi
+          for file in .gitleaksignore .gitleaksignore-tree .gitleaks.toml; do
+            rm -rf -- "${file}"
+            if git cat-file -e "${base_tip}:${file}" 2>/dev/null; then
+              git show "${base_tip}:${file}" > "${file}"
+            fi
+          done
+          "$RUNNER_TEMP/gitleaks" git -v --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}" .
 
       - name: Scan the pushed commit range for secrets
         id: scan-push-range
@@ -371,7 +388,7 @@ worse than no gate. `fetch-depth: 0` is required and is not optional tuning:
             echo "::notice::push 'before' ${BEFORE_SHA} is not in this clone; scanning all history reachable from HEAD."
             range="${HEAD_SHA}"
           fi
-          "$RUNNER_TEMP/gitleaks" git -v --redact --log-opts="--diff-merges=remerge ${range}" .
+          "$RUNNER_TEMP/gitleaks" git -v --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge ${range}" .
 
       # --diff-merges=remerge, NOT --no-merges. `git log -p` emits no merge-commit diff
       # by default, so content written during a CONFLICT RESOLUTION exists only in the
@@ -388,7 +405,7 @@ worse than no gate. `fetch-depth: 0` is required and is not optional tuning:
       - name: Scan the checked-out tree for secrets
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/gitleaks" dir -v --redact -i .gitleaksignore-tree .
+          "$RUNNER_TEMP/gitleaks" dir -v --redact --ignore-gitleaks-allow -i .gitleaksignore-tree .
 ```
 
 **What covers which event.** Two of the three steps are conditional, so read the coverage
@@ -428,8 +445,8 @@ observed with gitleaks 8.30.1. A baseline taken from the tree scan alone, or fro
 `gitleaks git` run without `remerge`, therefore misses fingerprints that tag path emits, and
 the first release tag after adoption fails `Secrets` on old history. Collect both:
 
-- `gitleaks git -v --redact --log-opts="--diff-merges=remerge HEAD" --report-format json --report-path git.json .`
-- `gitleaks dir -v --redact --report-format json --report-path dir.json .`
+- `gitleaks git -v --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge HEAD" --report-format json --report-path git.json .`
+- `gitleaks dir -v --redact --ignore-gitleaks-allow --report-format json --report-path dir.json .`
 
 Take the `Fingerprint` of every finding you accept from both reports, but keep them in
 two files. Gitleaks 8.30.1 checks a finding's `<file>:<rule>:<line>` form against every
@@ -441,6 +458,19 @@ would therefore also excuse a NEW secret on the same line in a later commit. So:
   Never put a `<file>:<rule>:<line>` entry in it.
 - `.gitleaksignore-tree` holds the `dir`-mode fingerprints and is passed only to the tree
   scan with `-i .gitleaksignore-tree`; no `git` scan references it.
+
+**A pull request cannot exempt its own findings.** Both ignore files and `.gitleaks.toml`
+are read from the base branch, and `--ignore-gitleaks-allow` turns off inline
+`gitleaks:allow` comments. Without this, a pull request could add a credential and its own
+exemption together and pass. To accept a false positive:
+
+1. Merge a pull request that adds only the ignore entry. A line change in a file with a
+   `.gitleaksignore-tree` entry needs the same, because that fingerprint carries the line.
+2. Re-run the failed job on the original pull request. Do not rebase it first: a rebase
+   changes the commit, and a `.gitleaksignore` fingerprint names the commit.
+
+Two merges still get an exempted secret in. What this buys is that the exemption stands
+alone in its own pull request, where a reader sees it.
 
 Use `.gitleaksignore` (`-i, --gitleaks-ignore-path`), **not** `--baseline-path`. They are
 different mechanisms and not interchangeable: `--baseline-path` takes a JSON report, while

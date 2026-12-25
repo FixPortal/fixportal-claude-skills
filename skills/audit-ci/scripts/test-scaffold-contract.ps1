@@ -1033,6 +1033,18 @@ else {
         $invocation = '(?m)^\s*(?:-\s*run:\s*)?' + [regex]::Escape($command) + '\s*$'
         if (-not ($secretRuns | Where-Object { $_ -match $invocation })) { $failures.Add("Private secret job is missing canonical scan: $command") }
     }
+    # The pull request's own ignore files are replaced by the base branch's before any scan reads
+    # them. Compared as commands, so a copy's comments and blank lines may differ.
+    $restore = @([regex]::Match($securityContract, '(?ms)^ +base_tip=.*?^ +done\r?$').Value -split '\r?\n' | ForEach-Object { $_.Trim() }) -join "`n"
+    if (-not $restore) { $failures.Add('scaffold-ci no longer carries the step that restores the base ignore files.') }
+    else {
+        $prScan = $canonicalGitleaks | Where-Object { $_.Contains('${BASE_SHA}') }
+        $scripts = @($secretRuns | ForEach-Object { @($_ -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }) -join "`n" })
+        $restoreAt = [array]::FindIndex([string[]] $scripts, [Predicate[string]] { $args[0].Contains("$restore`n$prScan") })
+        $treeAt = [array]::FindIndex([string[]] $scripts, [Predicate[string]] { $args[0] -match 'gitleaks"\s+dir\s' })
+        if ($restoreAt -lt 0) { $failures.Add("Private secret job must restore the base branch's ignore files directly before the pull-request range scan; otherwise a pull request can exempt its own secret.") }
+        elseif ($treeAt -ge 0 -and $treeAt -lt $restoreAt) { $failures.Add("Private secret job scans the tree before the base branch's ignore files are restored.") }
+    }
 }
 # The weekly verified full-history sweep is the other half of the private secret contract
 # (dependencies-and-security.md, "The sweep"). Same visibility rule: only a repository known
