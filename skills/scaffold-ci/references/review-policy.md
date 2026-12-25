@@ -206,7 +206,9 @@ unrecognised path is unknown risk, and unknown risk is not low risk.
   code review on both vendors, so classing a manifest HIGH demands a reviewer that can never
   run — coverage on paper, none in fact. Registry, SDK and analyzer config stays HIGH
   (`nuget.config`, `global.json`, `.npmrc`, `Directory.Build.props`): a bot does not edit
-  those, and a change to one redirects where dependencies come from.
+  those, and a change to one redirects where dependencies come from. The guard requires an
+  exact entry for every tracked `.npmrc` at any depth, so list `web/.npmrc` as well as the
+  root file; a glob does not satisfy it.
 - **The review control plane must be HIGH in every repo** — `.claude/review-policy.json`
   itself and `.coderabbit.yaml`. Unlisted they classify as NORMAL, which means the
   single edit capable of disabling review across the repo would itself receive the

@@ -56,6 +56,13 @@ $tierWorkflow = Get-Content (Join-Path $assets 'review-tier.yml') -Raw
 if ($tierWorkflow -notmatch '\.previous_filename') {
     throw 'review-tier.yml must include previous_filename so renames retain HIGH coverage'
 }
+# Each type is an event after which the label can be wrong: without `unlabeled`, taking review-high
+# off a HIGH pull request sticks; `labeled` stays out because this workflow applies the label.
+$tierTypes = [regex]::Match($tierWorkflow, '(?m)^  pull_request_target:\r?\n    types: \[(?<types>[^\]]*)\]').Groups['types'].Value
+$tierTypeSet = @($tierTypes -split ',' | ForEach-Object { $_.Trim() } | Sort-Object) -join ' '
+if ($tierTypeSet -cne 'edited opened ready_for_review reopened synchronize unlabeled') {
+    throw "review-tier.yml must run on opened, reopened, synchronize, edited, unlabeled and ready_for_review; got '$tierTypeSet'"
+}
 # That a leading **/ also matches repository-root files is asserted by EXECUTING the match
 # block below ('**/secrets.json' vs 'secrets.json', and the doubled '**/**/' cases), not by
 # grepping for one spelling of the suffix strip.
@@ -374,8 +381,9 @@ foreach ($check in '-s "$policy"', 'jq -e . "$policy"', 'has("high")', 'permissi
 # tracked lowercase nuget.config on a case-insensitive filesystem (Windows, macOS), so the
 # guard demanded a path the repo does not have. The check must be case-exact: it asks git
 # what is tracked. The second and third cases keep the guard strict (no weakening).
-$optionalLoop = [regex]::Match($guard, '(?s)for required in \.claude/ci-budget-approval\.json.*?\n\s*done\r?\n')
-if (-not $optionalLoop.Success) { throw 'review-policy-guard.yml: could not locate the optional-files loop' }
+# Everything from that loop to the step's success line runs, so the nested .npmrc check is included.
+$optionalLoop = [regex]::Match($guard, '(?s)for required in \.claude/ci-budget-approval\.json.*?(?=\n\s*echo "Review policy is tracked)')
+if (-not $optionalLoop.Success) { throw 'review-policy-guard.yml: could not locate the optional-files checks' }
 # Git for Windows bash, not the WSL launcher Get-Command finds first on this box: the fixture
 # needs a Windows path and the host's real (case-insensitive) filesystem semantics.
 # On Windows there is no fallback: the bash Get-Command finds is the WSL launcher, which
@@ -391,7 +399,12 @@ else {
         @{ Tracked = 'nuget.config'; High = @('nuget.config');  Ok = $true;  Why = 'tracked nuget.config, listed as nuget.config (the false positive on a case-insensitive fs)' },
         @{ Tracked = 'nuget.config'; High = @();                Ok = $false; Why = 'tracked nuget.config missing from high' },
         @{ Tracked = 'NuGet.config'; High = @();                Ok = $false; Why = 'tracked NuGet.config missing from high' },
-        @{ Tracked = 'NuGet.config'; High = @('NuGet.config');  Ok = $true;  Why = 'tracked NuGet.config, listed as NuGet.config' }
+        @{ Tracked = 'NuGet.config'; High = @('NuGet.config');  Ok = $true;  Why = 'tracked NuGet.config, listed as NuGet.config' },
+        @{ Tracked = '.npmrc';       High = @();                Ok = $false; Why = 'tracked root .npmrc missing from high' },
+        @{ Tracked = 'web/.npmrc';   High = @('.npmrc');        Ok = $false; Why = 'tracked web/.npmrc with only the root .npmrc in high' },
+        @{ Tracked = 'web/.npmrc';   High = @('web/.npmrc');    Ok = $true;  Why = 'tracked web/.npmrc, listed as web/.npmrc' },
+        @{ Tracked = 'a/b c/.npmrc'; High = @();                Ok = $false; Why = 'tracked .npmrc two levels down, in a directory with a space' },
+        @{ Tracked = 'web/x.npmrc';  High = @();                Ok = $true;  Why = 'a file whose name only ends in .npmrc' }
     )) {
         $dir = Join-Path ([IO.Path]::GetTempPath()) ("guard-case-" + [guid]::NewGuid().ToString('N'))
         # Cleanup is armed only once this run has created the directory (R-D L1), and goes
@@ -411,6 +424,7 @@ cd '$dirBash'
 git init -q .
 mkdir -p .claude
 printf '%s' '$policyJson' > .claude/review-policy.json
+mkdir -p "`$(dirname '$($case.Tracked)')"
 echo '<configuration/>' > '$($case.Tracked)'
 git add -A
 policy=.claude/review-policy.json
@@ -611,6 +625,11 @@ else {
             @{ Name = 'auto-review off with no labels list';    Yaml = "reviews:`n  auto_review:`n    enabled: false`n"; Code = 1 }
             @{ Name = 'labels is not a list';                   Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels: review-high`n"; Code = 1 }
             @{ Name = 'an unparseable file';                    Yaml = "reviews: [`n"; Code = 1 }
+            # No top-level mapping means no trigger to verify; every shape check below was skipped.
+            @{ Name = 'an empty file';                          Yaml = ""; Code = 1; Match = 'not a mapping' }
+            @{ Name = 'a comments-only file';                   Yaml = "# reviews:`n"; Code = 1; Match = 'not a mapping' }
+            @{ Name = 'a list document';                        Yaml = "[]`n"; Code = 1; Match = 'not a mapping' }
+            @{ Name = 'a scalar document';                      Yaml = "review-high`n"; Code = 1; Match = 'not a mapping' }
             # CodeRabbit lets a `!` entry override the positive match, so these trigger nothing.
             @{ Name = 'review-high negated';                    Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels: [`"review-high`", `"!review-high`"]`n"; Code = 1 }
             # ANY exclusion fails. A HIGH PR that also carries an excluded label
