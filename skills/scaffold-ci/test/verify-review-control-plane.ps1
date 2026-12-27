@@ -367,6 +367,55 @@ else {
     }
 }
 
+# review-tier.yml's two jq programs are EXTRACTED from the workflow and run
+# here, so what is tested is what ships. jq runs the first on the runner; gh's --jq runs the second.
+$highJq = [regex]::Match($tierWorkflow, "if ! patterns=\`$\(jq -r '(?<f>[^']+)' <<< `"\`$policy`" 2>/dev/null\); then")
+if (-not $highJq.Success) { throw 'review-tier.yml: could not locate the status-checked extraction of the high patterns' }
+$commitJq = [regex]::Match($tierWorkflow, "pulls/\`$PR_NUMBER/commits`" --paginate --jq '(?<f>[^']+)'")
+if (-not $commitJq.Success) { throw 'review-tier.yml: could not locate the jq program that reads the pull request commits' }
+if (-not $jq) { Write-Host 'SKIP: no jq on this host; the review-tier jq programs were not executed' }
+else {
+    # `.high[]` exits 0 on an OBJECT and returns its values as patterns, so a malformed
+    # policy was tiered against whatever those values were. Only an array may yield patterns;
+    # every other shape must make jq fail, which the step turns into a fail-closed exit.
+    foreach ($case in @(
+        @{ Policy = '{"high":["a/**","b.cs"]}'; Ok = $true; Patterns = 'a/**', 'b.cs' },
+        @{ Policy = '{"high":[]}';              Ok = $true; Patterns = @() },
+        @{ Policy = '{"high":{"x":"src/**"}}';  Ok = $false },
+        @{ Policy = '{"high":"src/**"}';        Ok = $false },
+        @{ Policy = '{"high":null}';            Ok = $false },
+        @{ Policy = '{"low":[]}';               Ok = $false }
+    )) {
+        $out = @($case.Policy | & $jq.Source -r $highJq.Groups['f'].Value 2>$null)
+        if (($LASTEXITCODE -eq 0) -ne $case.Ok) { throw "The high-pattern filter gave exit $LASTEXITCODE for $($case.Policy); only an array may yield patterns" }
+        if ($case.Ok -and ($out -join '|') -cne ($case.Patterns -join '|')) { throw "The high-pattern filter read '$($out -join '|')' from $($case.Policy)" }
+    }
+
+    # The bot skip counted a commit as the bot's on author.login alone, which anyone can
+    # set and which amending or rebasing a bot commit keeps. The program prints the author's
+    # login only for a commit GitHub verified whose committer is that login or web-flow, and
+    # one line per commit either way, so the count check against the PR's commits still holds.
+    foreach ($case in @(
+        @{ Author = 'dependabot[bot]'; Committer = 'web-flow';        Verified = $true;  Own = $true;  Why = 'a Dependabot commit as GitHub records it' },
+        @{ Author = 'renovate[bot]';   Committer = 'renovate[bot]';   Verified = $true;  Own = $true;  Why = 'a verified commit the bot also committed' },
+        @{ Author = 'dependabot[bot]'; Committer = 'octocat';         Verified = $false; Own = $false; Why = 'a bot commit a maintainer amended or rebased' },
+        @{ Author = 'dependabot[bot]'; Committer = 'octocat';         Verified = $true;  Own = $false; Why = 'an amended bot commit the maintainer signed' },
+        @{ Author = 'dependabot[bot]'; Committer = 'web-flow';        Verified = $false; Own = $false; Why = 'a forged web-flow committer with no valid signature' },
+        @{ Author = 'dependabot[bot]'; Committer = 'dependabot[bot]'; Verified = $false; Own = $false; Why = 'a forged bot committer with no valid signature' },
+        @{ Author = 'dependabot[bot]'; Committer = $null;             Verified = $true;  Own = $false; Why = 'a bot commit whose committer has no linked login' },
+        @{ Author = $null;             Committer = $null;             Verified = $true;  Own = $false; Why = 'a commit with no linked login at all' }
+    )) {
+        $commits = ConvertTo-Json -Compress -Depth 4 @(@{
+            author    = if ($case.Author) { @{ login = $case.Author } }
+            committer = if ($case.Committer) { @{ login = $case.Committer } }
+            commit    = @{ verification = @{ verified = $case.Verified } }
+        })
+        $out = @($commits | & $jq.Source -r $commitJq.Groups['f'].Value)
+        if ($LASTEXITCODE -ne 0 -or $out.Count -ne 1 -or -not $out[0]) { throw "The commit program must print one line per commit; got '$($out -join '|')' (exit $LASTEXITCODE) for $($case.Why)" }
+        if (($out[0] -ceq $case.Author) -ne $case.Own) { throw "$($case.Why) must $(if ($case.Own) { 'count' } else { 'not count' }) as its author's own commit; the program printed '$($out[0])'" }
+    }
+}
+
 # XL10: the safety comment must not claim that every read is against the base ref; PR metadata
 # (changed files, labels, author) is read through the API too.
 if ($tierWorkflow -match 'every read is an API call against the base ref') {
@@ -660,6 +709,14 @@ else {
             @{ Name = 'auto-review on, labels is not a list';   Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels: review-ready`n"; Code = 1 }
             @{ Name = 'auto-review on, positive list with review-high'; Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels: [`"review-high`", `"review-ready`"]`n"; Code = 0 }
             @{ Name = 'auto-review on, unrelated exclusion only'; Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels: [`"!wip`"]`n"; Code = 1; Match = "'!wip'" }
+            # `is False` alone reads a present null, 0 or "false" as auto-review ON, which passes
+            # with no positive label. A present `enabled` must be a boolean and every label a non-empty string.
+            @{ Name = 'enabled is null';                        Yaml = "reviews:`n  auto_review:`n    enabled:`n"; Code = 1; Match = 'not a boolean' }
+            @{ Name = 'enabled is 0';                           Yaml = "reviews:`n  auto_review:`n    enabled: 0`n"; Code = 1; Match = 'not a boolean' }
+            @{ Name = 'enabled is the string "false"';          Yaml = "reviews:`n  auto_review:`n    enabled: `"false`"`n    labels: [`"review-high`"]`n"; Code = 1; Match = 'not a boolean' }
+            @{ Name = 'a null label beside review-high';        Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels: [review-high, null]`n"; Code = 1; Match = 'non-empty string' }
+            @{ Name = 'a numeric label beside review-high';     Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels: [review-high, 7]`n"; Code = 1; Match = 'non-empty string' }
+            @{ Name = 'an empty label beside review-high';      Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels: [review-high, `"`"]`n"; Code = 1; Match = 'non-empty string' }
         )
         foreach ($case in $labelCases) {
             [IO.File]::WriteAllText((Join-Path $labelRoot '.coderabbit.yaml'), $case.Yaml, [Text.UTF8Encoding]::new($false))
