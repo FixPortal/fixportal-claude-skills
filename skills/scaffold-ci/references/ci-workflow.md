@@ -150,7 +150,7 @@ repo, not a scaffold default.
 | `actions/setup-node` | `v7` |
 | `actions/upload-artifact` | `v7` |
 | `actions/download-artifact` | `v8` |
-| `raven-actions/actionlint` | `3d39aea434753780c3b3d4a1a31c854b4dbf49d7` (`v2`) |
+| `raven-actions/actionlint` | `b2c081142d48083ced1b35912160cab58b91b816` (`v2`) |
 
 .NET SDK: from the root `global.json` `sdk` section; never a `dotnet-version` input (see `scaffold-dotnet`). Node: `24`.
 
@@ -181,7 +181,9 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  # `edited`: retargeting is not a head change, and the required checks must still report.
   pull_request:
+    types: [opened, reopened, synchronize, edited]
     branches: [main]          # <- mainline branch of THIS repo
   # Bare manual trigger. Add an `environment` choice input ONLY if this repo has a
   # deploy job that reads ${{ inputs.environment }} (see the Deploy section); a
@@ -192,8 +194,10 @@ on:
 # cancels main/tags. A repo WITH a deploy job must instead pin `cancel-in-progress:
 # false` to protect mid-flight deploys (see house rule 1).
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # Every non-PR run gets its own group: a shared one replaces a pending main push, whose
+  # commit range is then never scanned.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -208,7 +212,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lint workflows (actionlint)
-        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2
         with:
           shellcheck: true
       # No dotnet-version: setup-dotnet installs from global.json, the single SDK pin.
@@ -263,7 +267,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lint workflows (actionlint)
-        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2
         with:
           shellcheck: true
       - name: Set up Node.js
@@ -315,7 +319,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lint workflows (actionlint)
-        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2
         with:
           shellcheck: true
       # No dotnet-version: setup-dotnet installs from global.json, the single SDK pin.

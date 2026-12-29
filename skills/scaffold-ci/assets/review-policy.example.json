@@ -108,6 +108,9 @@
     ".config/dotnet-tools.json",
     ".npmrc",
     "Directory.Build.props",
+    ".gitleaks.toml",
+    ".gitleaksignore",
+    ".gitleaksignore-tree",
     "**/auth/**",
     "**/Auth/**"
   ],
