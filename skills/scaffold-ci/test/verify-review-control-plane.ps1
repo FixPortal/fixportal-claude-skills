@@ -421,7 +421,7 @@ else {
 if ($tierWorkflow -match 'every read is an API call against the base ref') {
     throw 'XL10: review-tier.yml still claims every read is against the base ref'
 }
-foreach ($check in '-s "$policy"', 'jq -e . "$policy"', 'has("high")', 'permissions:') {
+foreach ($check in '-s "$policy"', 'length == 1 and (.[0] | type) == "object"', 'has("high")', 'permissions:') {
     if ($guard -notmatch [regex]::Escape($check)) {
         throw "the shipped review-policy guard has lost a content check: $check"
     }
@@ -495,7 +495,7 @@ foreach ($needle in '.github/canonical-assets.json', '[ ! -f "$required" ]', 'gi
         throw "review-policy-guard.yml is missing a control-plane presence/high check: $needle"
     }
 }
-if ($guard -notmatch '(?s)for required in \.claude/ci-budget-approval\.json \.github/canonical-assets\.json \\\s+\.github/scripts/assert_canonical_assets\.py \.github/scripts/workflow_hygiene_extension\.py \\\s+nuget\.config NuGet\.config global\.json \.config/dotnet-tools\.json \.npmrc Directory\.Build\.props; do') {
+if ($guard -notmatch '(?s)for required in \.claude/ci-budget-approval\.json \.github/canonical-assets\.json \\\s+\.github/scripts/assert_canonical_assets\.py \.github/scripts/workflow_hygiene_extension\.py \\\s+nuget\.config NuGet\.config global\.json \.config/dotnet-tools\.json \.npmrc Directory\.Build\.props \\\s+\.gitleaks\.toml \.gitleaksignore \.gitleaksignore-tree; do') {
     throw 'the guard must check optional HIGH paths, including the manifest, its checker and the hygiene extension, with both NuGet casings'
 }
 
@@ -669,6 +669,7 @@ else {
             @{ Name = 'label trigger with review-high';         Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels: [`"review-high`", `"review-high-manual`"]`n"; Code = 0 }
             @{ Name = 'auto-review on, no labels';              Yaml = "reviews:`n  auto_review:`n    enabled: true`n"; Code = 0 }
             @{ Name = 'no reviews block at all';                Yaml = "language: en-GB`n"; Code = 0 }
+        @{ Name = 'manual override label dropped';          Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels: [`"review-high`"]`n"; Code = 1; Match = 'review-high-manual' }
             @{ Name = 'review-high dropped from the labels';    Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels: [`"review-high-manual`"]`n"; Code = 1 }
             @{ Name = 'review-high renamed';                    Yaml = "reviews:`n  auto_review:`n    enabled: false`n    labels: [`"needs-review`"]`n"; Code = 1 }
             @{ Name = 'auto-review off with no labels list';    Yaml = "reviews:`n  auto_review:`n    enabled: false`n"; Code = 1 }
@@ -707,7 +708,7 @@ else {
             @{ Name = 'auto-review unset, review-high excluded'; Yaml = "reviews:`n  auto_review:`n    labels: [`"!review-high`"]`n"; Code = 1 }
             @{ Name = 'auto-review on, restrictive positive list'; Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels: [`"review-ready`"]`n"; Code = 1 }
             @{ Name = 'auto-review on, labels is not a list';   Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels: review-ready`n"; Code = 1 }
-            @{ Name = 'auto-review on, positive list with review-high'; Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels: [`"review-high`", `"review-ready`"]`n"; Code = 0 }
+            @{ Name = 'auto-review on, positive list with review-high'; Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels: [`"review-high`", `"review-high-manual`", `"review-ready`"]`n"; Code = 0 }
             @{ Name = 'auto-review on, unrelated exclusion only'; Yaml = "reviews:`n  auto_review:`n    enabled: true`n    labels: [`"!wip`"]`n"; Code = 1; Match = "'!wip'" }
             # `is False` alone reads a present null, 0 or "false" as auto-review ON, which passes
             # with no positive label. A present `enabled` must be a boolean and every label a non-empty string.
@@ -861,6 +862,12 @@ elseif ($smells -match 'pull_request\.user\.login' -or
     $smells -notmatch "github\.actor != 'dependabot\[bot\]'" -or
     $smells -notmatch "github\.actor != 'renovate\[bot\]'") {
     throw "D2-AR-1: ai-smells.yml must skip on github.actor being a dependency bot, not on the PR author"
+}
+
+# A committed symlink at the base-checkout path would redirect the trusted detectors into the
+# pull request's own tree, so the path is cleared immediately before that checkout.
+if ($null -ne $smells -and $smells -notmatch '(?s)run: rm -rf -- \.ai-smells-base\r?\n(?:\s*#[^\n]*\n|\s*\r?\n)*\s*- name: Check out the base commit') {
+    throw 'ai-smells.yml must remove .ai-smells-base before checking out the base detectors'
 }
 
 'scaffold-ci review control plane OK'

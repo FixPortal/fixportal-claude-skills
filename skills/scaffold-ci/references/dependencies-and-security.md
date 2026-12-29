@@ -117,6 +117,29 @@ Lighter fallback (smaller repositories): a single grouped `nuget-minor-and-patch
 `npm-minor-and-patch` group + `github-actions`, monthly, no time/limit/prefix detail. Use the
 richer variant by default.
 
+**The synced AI-smell lock files are not the consumer's to bump.** A repository that carries
+`.github/ai-smells/` holds `requirements.txt` and `jscpd/package*.json` as verbatim canonical
+assets, so a bump opened there diverges from the manifest and fails Gate coverage. Bumps happen
+upstream in `audit-ai-quality` and arrive by re-sync. Add these entries:
+
+```yaml
+  - package-ecosystem: pip
+    directory: /.github/ai-smells
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: "*"
+  - package-ecosystem: npm
+    directory: /.github/ai-smells/jscpd
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: "*"
+```
+
+Alerts are still raised; only the pull requests are meant to stop. UNVERIFIED: that `ignore`
+also stops security-update pull requests; refuted if one opens against these directories.
+
 **Peer-locked toolchains:** when packages constrain each other through peer ranges, give the
 family its own group above the minor/patch catch-all and admit `major`. For Vite that family
 is `vite`, `@vitejs/*`, `vitest`, and `@vitest/*`; raising them separately can produce PRs
@@ -311,7 +334,7 @@ worse than no gate. `fetch-depth: 0` is required and is not optional tuning:
           persist-credentials: false
 
       - name: Lint workflows (actionlint)
-        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2
         with:
           shellcheck: true
 
@@ -349,6 +372,16 @@ worse than no gate. `fetch-depth: 0` is required and is not optional tuning:
             echo "::error::pull_request base sha did not resolve; the range scan cannot run."
             exit 1
           fi
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "::error::pull_request base sha ${BASE_SHA} is not in this clone; the range scan cannot run."
+            exit 1
+          fi
+          # remerge covers two parents only, so an octopus merge's own content would go unseen.
+          octopus=$(git rev-list --min-parents=3 "${BASE_SHA}..${HEAD_SHA}")
+          if [ -n "$octopus" ]; then
+            echo "::error::octopus merge in the range, which cannot be scanned: ${octopus//$'\n'/ }"
+            exit 1
+          fi
           # A pull request must not decide what its own scan ignores. Gitleaks loads
           # .gitleaksignore and .gitleaks.toml from the folder it scans whatever -i says, so
           # the files are replaced by the base branch's copies, for this scan and for the tree
@@ -365,7 +398,7 @@ worse than no gate. `fetch-depth: 0` is required and is not optional tuning:
               git show "${base_tip}:${file}" > "${file}"
             fi
           done
-          "$RUNNER_TEMP/gitleaks" git -v --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}" .
+          "$RUNNER_TEMP/gitleaks" git -v --redact --ignore-gitleaks-allow --log-opts="--text --diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}" .
 
       - name: Scan the pushed commit range for secrets
         id: scan-push-range
@@ -388,7 +421,13 @@ worse than no gate. `fetch-depth: 0` is required and is not optional tuning:
             echo "::notice::push 'before' ${BEFORE_SHA} is not in this clone; scanning all history reachable from HEAD."
             range="${HEAD_SHA}"
           fi
-          "$RUNNER_TEMP/gitleaks" git -v --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge ${range}" .
+          octopus=$(git rev-list --min-parents=3 "${range}")
+          if [ -n "$octopus" ]; then
+            echo "::error::octopus merge in the range, which cannot be scanned: ${octopus//$'\n'/ }"
+            exit 1
+          fi
+          # --text: a `-diff` attribute in .gitattributes would otherwise emit no patch to scan.
+          "$RUNNER_TEMP/gitleaks" git -v --redact --ignore-gitleaks-allow --log-opts="--text --diff-merges=remerge ${range}" .
 
       # --diff-merges=remerge, NOT --no-merges. `git log -p` emits no merge-commit diff
       # by default, so content written during a CONFLICT RESOLUTION exists only in the

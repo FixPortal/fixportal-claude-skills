@@ -412,11 +412,11 @@ jobs:
               git show "${base_tip}:${file}" > "${file}"
             fi
           done
-          "$RUNNER_TEMP/gitleaks" git -v --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}" .
+          "$RUNNER_TEMP/gitleaks" git -v --redact --ignore-gitleaks-allow --log-opts="--text --diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}" .
       - id: scan-push-range
         if: github.event_name == 'push'
         run: |
-          "$RUNNER_TEMP/gitleaks" git -v --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge ${range}" .
+          "$RUNNER_TEMP/gitleaks" git -v --redact --ignore-gitleaks-allow --log-opts="--text --diff-merges=remerge ${range}" .
       - run: |
           "$RUNNER_TEMP/gitleaks" dir -v --redact --ignore-gitleaks-allow -i .gitleaksignore-tree .
   publish:
@@ -1049,7 +1049,7 @@ jobs:
         'tag ancestry shell failure' = @{ Old = '          set -euo pipefail'; New = '          echo no-fail-closed-shell' }
         'tag ancestry explicit failure' = @{ Old = '            exit 1'; New = '            echo accepted' }
         'tag ancestry before restore' = @{ Old = '      - name: Assert the tagged commit is reachable from main'; New = "      - run: dotnet restore Publish.sln`n      - name: Assert the tagged commit is reachable from main" }
-        'PR range secret scan job scope' = @{ Old = '          "$RUNNER_TEMP/gitleaks" git -v --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}" .'; New = '          echo no-range-scan' }
+        'PR range secret scan job scope' = @{ Old = '          "$RUNNER_TEMP/gitleaks" git -v --redact --ignore-gitleaks-allow --log-opts="--text --diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}" .'; New = '          echo no-range-scan' }
         # A pull request must not supply the ignore files its own scan reads.
         'PR secret scan reads the base ignore files' = @{ Old = '            rm -rf -- "${file}"'; New = '            echo kept' }
         'PR secret scan restores every exemption file' = @{ Old = 'for file in .gitleaksignore .gitleaksignore-tree .gitleaks.toml; do'; New = 'for file in .gitleaksignore .gitleaksignore-tree; do' }
@@ -1057,12 +1057,12 @@ jobs:
         'tree secret scan after the restore' = @{ Old = '      - id: scan-pr-range'; New = "      - run: |`n          `"`$RUNNER_TEMP/gitleaks`" dir -v --redact --ignore-gitleaks-allow -i .gitleaksignore-tree .`n      - id: scan-pr-range" }
         # The push-event range scan is load-bearing in its own right: without it, every
         # non-pull_request run of this job scanned a zero-commit range and exited 0.
-        'push range secret scan job scope' = @{ Old = '          "$RUNNER_TEMP/gitleaks" git -v --redact --ignore-gitleaks-allow --log-opts="--diff-merges=remerge ${range}" .'; New = '          echo no-push-range-scan' }
+        'push range secret scan job scope' = @{ Old = '          "$RUNNER_TEMP/gitleaks" git -v --redact --ignore-gitleaks-allow --log-opts="--text --diff-merges=remerge ${range}" .'; New = '          echo no-push-range-scan' }
         'checked-out-tree secret scan job scope' = @{ Old = '          "$RUNNER_TEMP/gitleaks" dir -v --redact --ignore-gitleaks-allow -i .gitleaksignore-tree .'; New = '          echo no-tree-scan' }
-        'PR range secret scan arguments' = @{ Old = '--log-opts="--diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}" .'; New = '--log-opts="--diff-merges=remerge ${HEAD_SHA}" .' }
+        'PR range secret scan arguments' = @{ Old = '--log-opts="--text --diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}" .'; New = '--log-opts="--text --diff-merges=remerge ${HEAD_SHA}" .' }
         # --no-merges emits no merge diff, so a secret written in a conflict resolution
         # and removed later reached neither range scan nor the tree scan.
-        'range secret scan sees merge resolutions' = @{ Old = '--log-opts="--diff-merges=remerge ${range}" .'; New = '--log-opts="--no-merges ${range}" .' }
+        'range secret scan sees merge resolutions' = @{ Old = '--log-opts="--text --diff-merges=remerge ${range}" .'; New = '--log-opts="--no-merges ${range}" .' }
         'checked-out-tree secret scan target' = @{ Old = '"$RUNNER_TEMP/gitleaks" dir -v --redact --ignore-gitleaks-allow -i .gitleaksignore-tree .'; New = '"$RUNNER_TEMP/gitleaks" dir -v --redact --ignore-gitleaks-allow -i .gitleaksignore-tree src' }
     }
 

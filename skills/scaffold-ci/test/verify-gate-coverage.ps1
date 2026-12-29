@@ -1166,6 +1166,12 @@ jobs:
         throw "with no review policy in scope nothing must be asserted:`n$($noPolicy.Output)"
     }
 
+    # 8b. A second JSON document is not "no policy": the policy exists and cannot be read.
+    $twoDocuments = New-GateRepo ('{"high":[]}' + "`n" + '{"high":[]}') @('scripts/assert-coverage-floor.ps1') $gatedYaml
+    if ($twoDocuments.Code -eq 0 -or $twoDocuments.Output -notmatch 'not one JSON document') {
+        throw "a two-document review policy must fail closed:`n$($twoDocuments.Output)"
+    }
+
     # 9. EVERY directory root GATE_SCRIPT admits, not just the one the cases above use.
     # The cases above all place their script under `scripts/`, so the other three
     # alternatives were unexercised: an edit tightening or loosening one of them would

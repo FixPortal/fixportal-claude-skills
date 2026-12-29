@@ -83,8 +83,8 @@ function Test-Contract {
     if ($SweepText -notmatch '--results=verified') {
         $problems += 'secret-sweep.yml does not restrict trufflehog to verified results'
     }
-    if ($SweepText -notmatch '(?m)^\s+version: 3\.100\.1@sha256:9c7a8325d43a4af2960d3f21d61a08981d8a1bf0542e007efa2e47097e386452$') {
-        $problems += 'secret-sweep.yml does not pin the trufflehog scanner image to 3.100.1 by digest'
+    if ($SweepText -notmatch '(?m)^\s+version: 3\.101\.0@sha256:690ced359cf0dbb746e191ec3e418e0624aeb7af919944128137ce5220e0bdbf$') {
+        $problems += 'secret-sweep.yml does not pin the trufflehog scanner image to 3.101.0 by digest'
     }
     if ($SweepText -match '(?m)^\s+version: \d+\.\d+\.\d+$') {
         $problems += 'secret-sweep.yml pins the trufflehog scanner by bare tag, not digest - a re-pushed tag would change the scanner without a commit'
