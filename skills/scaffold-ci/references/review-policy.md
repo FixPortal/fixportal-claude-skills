@@ -169,20 +169,52 @@ arrives — so rename it only alongside a deliberate ruleset update everywhere.
 
 Public repositories receive GitHub's free deterministic CodeQL and Code Quality coverage;
 Code Quality is a separate paid product on private/internal repositories. The two AI reviewers are
-separate products and are not equally scarce — which is why the repo declares a risk policy
-instead of every PR getting identical ceremony:
+separate products, and each is metered against one developer identity — which is why the repo
+declares a risk policy instead of every PR getting identical ceremony:
 
 - **CodeRabbit** meters reviews **per developer identity across every repo**, rolling 7-day
   window, degrading from 30 reviews/7d with no bypass once degraded. A review spent on a
   zero-risk PR is taken from the pool available to the next migration.
-- **Gitar** limits manual reviews per PR author per month. At the limit it replies "Monthly PR
-  review limit reached for this author" with a reset date instead of reviewing (observed
-  2026-12-20). Its *automatic* processing is rationed separately, against seat headroom per
-  billing period.
+- **Gitar** has a monthly review allowance per PR author and does not publish the number. At
+  the limit it replies "Monthly PR review limit reached for this author" with a reset date
+  instead of reviewing (observed 2026-12-20, after 307 PRs opened from 1 to 19 December). It
+  is **opt-in** (owner decision 2027-01-02): the organisation's *Automatic processing* setting
+  is off, and a `Gitar review` comment starts a review. Its docs say that, once asked, "it
+  follows later pushes and CI failures" on that PR.
 
-Gitar is the less scarce of the two, so it is the routine reviewer and CodeRabbit is reserved
-for HIGH-risk changes. The `pr-review-gate.sh` / `pr-review-watch.sh` hooks enforce this; they
-read the tier from the repo's committed policy file.
+Either vendor can run out mid-month, so neither is the routine reviewer. The routine control
+is a **local review**: one review of the PR's diff, run on the author's machine before the
+push. It spends no vendor allowance. The allocation (owner decision 2026-12-29):
+
+| PR | Local review | CodeRabbit | Gitar |
+|---|---|---|---|
+| HIGH | required | required | not requested; one manual request if CodeRabbit is rate limited |
+| NORMAL | required | not requested | requested once by the hook, best-effort |
+| LOW | not required | not requested | not requested |
+| Mechanical sync, under `review-override.ps1` | not required | not requested | not requested |
+
+The `pr-review-gate.sh` / `pr-review-watch.sh` hooks enforce the three tier rows; they read the
+tier from the repo's committed policy file. They apply the fourth row only while
+`review-override.ps1` is set. Without it a mechanical sync is gated as its tier, and a sweep
+the hook detects on its own (three PR creates within an hour) is kept off CodeRabbit and
+Gitar, but still owes the local review.
+
+Those hooks, `review-override.ps1` and the script that records a local review belong to the
+author's own runtime configuration and are not published here. Without them, apply the table
+by hand.
+
+**Do not rely on the `gitar-skip` label to keep Gitar off a PR.** Gitar starts within seconds of
+the PR opening. Measured 2027-01-02 over the 48 PRs labelled since 2026-12-29: it started on all
+41 whose label landed 10 seconds or more after the open, and on 3 of the 7 labelled within 2
+seconds. The setting is what keeps it off. The hook still adds the label where it requests
+nothing, to keep a fallback review from repeating on later pushes. UNVERIFIED: the label does
+that. Refuted if a labelled HIGH PR that had a fallback review gets another one after a push.
+
+The gate never requires a Gitar verdict. A capacity notice, or no verdict within 15 minutes,
+releases it with a coverage-gap notice, as a rate-limited CodeRabbit does. A blocking Gitar
+review still holds the PR. Before 2026-12-29 Gitar was required at HIGH and NORMAL, and once
+its allowance was exhausted each of those PRs waited 120 minutes for a verdict that was not
+coming.
 
 ### `.claude/review-policy.json`
 
@@ -341,11 +373,12 @@ quietly per repo.
 
 **Mechanical-sync exception.** This is a coverage claim, not a tier change.
 `review-tier.yml` still labels the PR HIGH — it labels any PR touching a HIGH path and
-re-applies a removed label — and CodeRabbit still runs on it, so the label and the spend
-are unchanged. What the exception governs is what the PR's review coverage rests on: a
+re-applies a removed label. That label is the CodeRabbit trigger, so CodeRabbit still runs
+on the PR unless its body opens with `@coderabbitai ignore` (see *Keep a sweep off both
+vendors* below). What the exception governs is what the PR's review coverage rests on: a
 byte comparison rather than a reviewer's verdict, so a throttled or absent CodeRabbit
-review is not a coverage gap for the PR. It holds only when ALL of these hold — each
-checkable from the diff:
+review, an absent Gitar review and an absent local review are not coverage gaps for the
+PR. It holds only when ALL of these hold — each checkable from the diff:
 
 1. Every changed path is the `relative` path of an entry in
    `~/.agents/skills/scaffold-ci/scripts/canonical-assets.json` (read the inventory; do not
@@ -368,14 +401,35 @@ checkable from the diff:
 
 The reasoning: there is nothing here for a reviewer to find. The content was reviewed
 once where it is authored, and this PR asserts only that a copy matches it — which a byte
-comparison settles better than a language model can. CI, the guard and CodeRabbit still
-run; the exception changes what the coverage rests on, not what runs.
+comparison settles better than a language model can. CI and the guard still run; the
+exception changes what the coverage rests on.
 
 The exception does NOT cover a repo-specific tier edit, a `low` list, or a change to a
 canonical asset itself; those are the judgement HIGH exists for. A PR claiming the
 exception without the comparison output is an ordinary HIGH PR whose coverage rests on
-CodeRabbit's verdict, because the claim is the thing being trusted and an unevidenced one
-is worth nothing.
+the local review and CodeRabbit's verdict, because the claim is the thing being trusted
+and an unevidenced one is worth nothing.
+
+**Keep a sweep off both vendors.** A sweep of mechanical-sync PRs is the load neither
+allowance can carry. Of the 838 PRs opened in November 2026, 521 were sweep PRs (one title
+in three or more repositories); 479 of those were HIGH, and 94 still drew a CodeRabbit
+review. Every PR of a sweep:
+
+- opens its body with `@coderabbitai ignore`, so the server-side `review-high` label cannot
+  trigger a review;
+- gets no `Gitar review` comment;
+- owes no local review, because the byte comparison is its coverage.
+
+From an agent session, set `review-override.ps1 -Reason '<the sweep>'` before the first
+PR. Under it the PR-create hook adds the ignore line to a HIGH PR, requests no Gitar
+review, demands no local review and records the override on the PR. Without the
+override the gate demands a local review on each PR of the sweep.
+
+A script that opens its own PRs must put the ignore line first in the body itself: the hook
+matches a `gh pr create` the agent runs, and does not fire for a script that calls it. Gitar
+needs nothing from the script, because a PR nobody requests gets no Gitar review.
+
+Batch canonical re-syncs into about one round a week, not one per canonical change.
 
 ### `.coderabbit.yaml`
 

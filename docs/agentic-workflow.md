@@ -114,9 +114,10 @@ Review is split into two classes because they catch disjoint defects:
   a per-pull-request bot never frames. It runs as a scheduled sweep over merged code,
   one subsystem per pass, not as a gate on every change.
 
-The per-pull-request reviewers are metered, so the setup spends them deliberately: one
+The routine per-pull-request review runs locally, before the push, and spends no vendor
+allowance. The vendor reviewers are metered, so the setup spends them deliberately: one
 push per branch at the end, fixes batched, and a reviewer that is rate-limited does not
-hold a change that CI and the other reviewer have cleared. When a reviewer was skipped,
+hold a change that CI and the local review have cleared. When a reviewer was skipped,
 the record says so rather than calling the change reviewed.
 
 ### 4. Gates that hold the session, not just the merge
