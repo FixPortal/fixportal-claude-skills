@@ -28,11 +28,11 @@ Missing evidence is a named gap.
 
    | Review Tier | Required current-HEAD evidence |
    |---|---|
-   | `HIGH` | Gitar and CodeRabbit clean; no unresolved threads |
-   | `NORMAL` | Gitar clean; CodeRabbit not requested; no unresolved Gitar threads |
-   | `LOW` | AI review optional; any review that ran has no unresolved threads |
+   | `HIGH` | Local review attested; CodeRabbit clean; no unresolved threads |
+   | `NORMAL` | Local review attested; CodeRabbit not requested; no unresolved threads |
+   | `LOW` | Review optional; any review that ran has no unresolved threads |
 
-   Only dependency-bump PRs authored by `dependabot[bot]` or `renovate[bot]` are exempt from both AI reviewers, not from CI; control/config changes are not exempt. At any tier, a reviewer that ran must have no unresolved threads, and an explicit negative verdict blocks even if optional. A missing, stale, skipped, or verdict-less required review is a **coverage gap** and blocks `PASS`; rate-limited CodeRabbit: see `coderabbit-rate-limited`.
+   Gitar is never required. Only dependency-bump PRs authored by `dependabot[bot]` or `renovate[bot]` are exempt from review, not from CI; control/config changes are not exempt. At any tier, a reviewer that ran must have no unresolved threads, and an explicit negative verdict blocks even if optional. A missing, stale, skipped, or verdict-less required review is a **coverage gap** and blocks `PASS`; rate-limited CodeRabbit: see `coderabbit-rate-limited`.
 3. Consume `adversarial-review` output using its owned contract: Phase 3 severity plus `[unanimous]`, `[majority]`, or `[contested]`; preserve any `mechanism refuted` re-rating. Record Phase 4 `CONFIRMED` / `REFUTED` / `INDETERMINATE` separately. There is no Dismissed bucket.
 
    Phase 4 decides where it spoke: `REFUTED` closes; `INDETERMINATE` stays open. Absent where its producer requires one: coverage gap.
